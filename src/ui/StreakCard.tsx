@@ -1,6 +1,6 @@
 // Огонёк серии: недели подряд по плану и прогресс текущей недели.
 import { useEffect } from 'react';
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming, Easing } from 'react-native-reanimated';
 import Svg, { Path, Defs, LinearGradient, Stop } from 'react-native-svg';
 import { useTheme } from '../theme';
@@ -8,16 +8,26 @@ import type { Streak } from '../core/streak';
 import { plural } from '../core/units';
 import { Card, Row } from './kit';
 
+const WEB = Platform.OS === 'web';
+const PULSE = {
+  animationKeyframes: [{ '0%': { transform: 'scale(0.97)' }, '100%': { transform: 'scale(1.07)' } }],
+  animationDuration: '700ms',
+  animationDirection: 'alternate',
+  animationIterationCount: 'infinite',
+  animationTimingFunction: 'ease-in-out',
+};
+
 export function Flame({ size = 54, lit = true }: { size?: number; lit?: boolean }) {
   const t = useTheme();
   const s = useSharedValue(1);
   useEffect(() => {
-    if (!lit) return;
+    if (!lit || WEB) return;
     s.value = withRepeat(withSequence(withTiming(1.07, { duration: 700, easing: Easing.inOut(Easing.quad) }), withTiming(0.97, { duration: 700, easing: Easing.inOut(Easing.quad) })), -1, true);
   }, [s, lit]);
   const a = useAnimatedStyle(() => ({ transform: [{ scale: s.value }] }));
   return (
-    <Animated.View style={a}>
+    // В браузере бесконечная анимация Reanimated считается в JS каждый кадр — там пульсирует CSS
+    <Animated.View style={WEB ? (lit ? (PULSE as object) : null) : a}>
       <Svg width={size} height={size} viewBox="0 0 48 48">
         <Defs>
           <LinearGradient id="fl" x1="0" y1="0" x2="0" y2="1">

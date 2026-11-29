@@ -34,7 +34,7 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   return (
     <Tabs
-      screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: t.c.bg } }}
+      screenOptions={{ headerShown: false, freezeOnBlur: true, sceneStyle: { backgroundColor: t.c.bg } }}
       tabBar={({ state, navigateToTab }) => (
         <View style={{ flexDirection: 'row', backgroundColor: t.c.nav, borderTopWidth: 1, borderTopColor: t.c.line, paddingBottom: insets.bottom + 6 }}>
           {state.routes.map((r, i) => {

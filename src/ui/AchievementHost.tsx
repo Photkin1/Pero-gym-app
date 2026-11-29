@@ -1,6 +1,6 @@
 // Торжественное поздравление с новой ачивкой: медаль, лучи, конфетти и вибрация.
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { Dimensions, Modal, Text, View } from 'react-native';
+import { Dimensions, Modal, Platform, Text, View } from 'react-native';
 import Animated, {
   Easing, FadeIn, FadeOut, ZoomIn, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withTiming,
 } from 'react-native-reanimated';
@@ -31,13 +31,22 @@ export function AchievementHost() {
   );
 }
 
-function Medal({ title, desc, group }: { title: string; desc: string; group: string }) {
-  const t = useTheme();
+// В браузере анимации Reanimated считаются в JS каждый кадр (46 конфетти + лучи — заметная нагрузка на iPhone),
+// поэтому там то же самое делает CSS
+const WEB = Platform.OS === 'web';
+const SPIN_CSS = { animationKeyframes: [{ from: { transform: 'rotate(0deg)' }, to: { transform: 'rotate(360deg)' } }], animationDuration: '14s', animationTimingFunction: 'linear', animationIterationCount: 'infinite' } as object;
+
+function useSpin() {
   const spin = useSharedValue(0);
   useEffect(() => {
     spin.value = withRepeat(withTiming(360, { duration: 14000, easing: Easing.linear }), -1);
   }, [spin]);
-  const rays = useAnimatedStyle(() => ({ transform: [{ rotate: `${spin.value}deg` }] }));
+  return useAnimatedStyle(() => ({ transform: [{ rotate: `${spin.value}deg` }] }));
+}
+
+function Medal({ title, desc, group }: { title: string; desc: string; group: string }) {
+  const t = useTheme();
+  const rays = WEB ? SPIN_CSS : useSpin();
   return (
     <Animated.View entering={ZoomIn.springify().damping(12)} style={{ width: '100%', maxWidth: 360, backgroundColor: t.c.card, borderRadius: 28, padding: 22, alignItems: 'center', gap: 8 }}>
       <View style={{ width: 160, height: 160, alignItems: 'center', justifyContent: 'center', marginTop: -70 }}>
@@ -70,7 +79,23 @@ function Medal({ title, desc, group }: { title: string; desc: string; group: str
 
 const COLORS = ['#ff6b4a', '#ffcc00', '#2f5bff', '#5fd39a', '#ff5a1f', '#7b61ff', '#ffffff'];
 
-function Piece({ x, delay, color, size, drift, spin }: { x: number; delay: number; color: string; size: number; drift: number; spin: number }) {
+type PieceProps = { x: number; delay: number; color: string; size: number; drift: number; spin: number };
+
+function PieceWeb({ x, delay, color, size, drift, spin }: PieceProps) {
+  const H = Dimensions.get('window').height;
+  const frames: Record<string, { transform: string; opacity: number }> = {};
+  for (let i = 0; i <= 10; i++) {
+    const q = i / 10;
+    const p = 1 - (1 - q) * (1 - q); // как Easing.out(quad)
+    frames[`${i * 10}%`] = { opacity: 1 - p * 0.6, transform: `translateY(${-40 + p * (H + 80)}px) translateX(${Math.sin(p * 6) * drift}px) rotate(${p * spin}deg)` };
+  }
+  const st = { animationKeyframes: [frames], animationDuration: '2600ms', animationDelay: `${Math.round(delay)}ms`, animationTimingFunction: 'linear', animationFillMode: 'both' } as object;
+  return <View pointerEvents="none" style={[{ position: 'absolute', top: 0, left: x, width: size, height: size * 0.45, borderRadius: 2, backgroundColor: color }, st]} />;
+}
+
+const Piece = WEB ? PieceWeb : PieceNative;
+
+function PieceNative({ x, delay, color, size, drift, spin }: PieceProps) {
   const H = Dimensions.get('window').height;
   const p = useSharedValue(0);
   useEffect(() => {

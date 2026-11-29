@@ -46,3 +46,7 @@ src/data/*.json
 # нативные папки генерируются (expo prebuild)
 /android/
 ios/
+
+# локальная сборка сайта и артефакты проверки
+out/
+web-check-fail.png

@@ -42,7 +42,7 @@ jobs:
       - name: Typecheck and tests
         run: |
           npx tsc --noEmit
-          node --experimental-strip-types --test src/core/core.test.ts
+          node --experimental-strip-types --test src/core/*.test.ts
 
       - name: Stamp build number
         # Номер сборки = номер запуска CI: им же Android сравнивает версии, и по нему приложение видит обновления
@@ -60,6 +60,10 @@ jobs:
 
       - name: Assemble site (web only)
         run: scripts/assemble-site.sh
+
+      # Перед выкладкой: сценарий в настоящем Chrome + замер скорости каждого действия (scripts/web-check.mjs)
+      - name: Web check (scenario + speed)
+        run: node scripts/web-check.mjs out /usr/bin/google-chrome
 
       - name: Deploy web
         run: |

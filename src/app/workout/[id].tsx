@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -45,12 +45,11 @@ export default function WorkoutScreen() {
   const [mood, setMood] = useState<number | null>(null);
   const [fatigue, setFatigue] = useState<number | null>(null);
   const [pending, setPending] = useState<{ setId: number; plannedS: number; label: string } | null>(null);
-  const [, setNow] = useState(Date.now());
-  useEffect(() => {
-    const i = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(i);
-  }, []);
 
+  const lastCache = useRef(new Map<string, SetLog[]>());
+  const live = useRef<{ toggle: (r: SetLog) => void; blocks: { plan: { exercise: string }; rows: SetLog[] }[]; rows: SetLog[]; sessionId: number }>(null!);
+  const handlers = useRef(makeHandlers(live, { setEdit: (e) => setEdit(e), setRirRow: (r) => setRirRow(r), setRowMenu: (r) => setRowMenu(r), setMenu: (p) => setMenu(p), push: (u) => router.push(u as never) }));
+  useMemo(() => lastCache.current.clear(), [sessionId]);
   // Данные по каждому упражнению: строки, прошлый раз, подсказка
   const blocks = useMemo(() => {
     if (!session) return [];
@@ -58,7 +57,10 @@ export default function WorkoutScreen() {
       const def = defs.get(plan.exercise);
       const r = rows.filter((x) => x.position === position);
       const variantId = r[0]?.variantId ?? null;
-      const last = lastSetsFor(plan.exercise, variantId, sessionId);
+      // Прошлые подходы не меняются во время тренировки: читаем один раз на упражнение и вариант
+      const lk = `${plan.exercise}|${variantId}`;
+      let last = lastCache.current.get(lk);
+      if (!last) lastCache.current.set(lk, (last = lastSetsFor(plan.exercise, variantId, sessionId)));
       const inc = incrementFor(def, variantId, getPref(plan.exercise).increment);
       const sug = suggestWeight(plan, last, inc, program?.program.progression?.type ?? 'double');
       const sidesMode: 'both' | 'each' = r.some((x) => x.side !== 'both') ? 'each' : 'both';
@@ -175,6 +177,11 @@ export default function WorkoutScreen() {
     router.replace(`/history/${sessionId}?fresh=1`);
   };
 
+  // Обработчики для карточек упражнений: одни и те же функции между отрисовками (читают свежее состояние
+  // через live), поэтому карточка перерисовывается, только когда поменялись её собственные данные.
+  live.current = { toggle, blocks, rows, sessionId };
+  const H = handlers.current;
+
   // Параметры для шторки ввода числа
   const sheet = (() => {
     if (!edit) return null;
@@ -208,7 +215,7 @@ export default function WorkoutScreen() {
             </Text>
           </View>
           <View style={{ backgroundColor: t.id === 'energy' ? 'rgba(255,255,255,0.16)' : t.c.chip, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6 }}>
-            <Text style={{ fontFamily: t.f.num, fontSize: 14, color: t.c.onHeader, fontVariant: ['tabular-nums'] }}>{clock(elapsed)}</Text>
+            <Elapsed from={session.startedAt} to={session.finishedAt} style={{ fontFamily: t.f.num, fontSize: 14, color: t.c.onHeader, fontVariant: ['tabular-nums'] }} />
           </View>
           {!readOnly && (
             <Press onPress={() => setFinishOpen(true)} style={{ marginLeft: 6, backgroundColor: t.c.accent, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 }}>
@@ -223,7 +230,7 @@ export default function WorkoutScreen() {
 
       <ScrollView contentContainerStyle={{ padding: 12, gap: 12, paddingBottom: insets.bottom + 140 }} keyboardShouldPersistTaps="handled">
         {blocks.map((b) => (
-          <ExerciseCard
+          <MemoCard
             key={`${b.position}-${b.plan.exercise}`}
             index={b.position}
             plan={b.plan}
@@ -234,21 +241,16 @@ export default function WorkoutScreen() {
             hintKind={b.sug.reason === 'increase' ? 'increase' : b.sug.reason === 'reduce' ? 'reduce' : 'other'}
             variantId={b.variantId}
             sidesMode={b.sidesMode}
-            activeRowId={activeRow?.id ?? null}
-            onVariant={(v) => switchVariant(sessionId, b.position, b.plan.exercise, v)}
-            onSides={(m) => {
-              if (!switchSides(sessionId, b.position, b.plan.exercise, m)) toast('Нельзя переключить: уже есть выполненные подходы', 'info');
-            }}
-            onInfo={() => router.push(`/exercise/${b.plan.exercise}`)}
-            onEdit={(row, f) => (f === 'rir' ? setRirRow(row) : setEdit({ row, field: f }))}
-            onToggle={toggle}
-            onLongRow={(row) => setRowMenu(row)}
-            onAddSet={() => addSet(sessionId, b.position, rows)}
-            onWarmup={suggestWarmup && b.position === firstWarmupPos && !b.rows.some((r) => r.kind === 'warmup') ? () => {
-              const n = addWarmups(sessionId, b.position, rows);
-              toast(n ? `Добавлено ${n} ${plural(n, 'разминочный подход', 'разминочных подхода', 'разминочных подходов')}` : 'Для такого веса разминка не нужна', 'flame');
-            } : undefined}
-            onMenu={() => setMenu(b.position)}
+            activeRowId={activeRow && activeRow.position === b.position ? activeRow.id : null}
+            onVariant={H.variant(b.position)}
+            onSides={H.sides(b.position)}
+            onInfo={H.info(b.position)}
+            onEdit={H.edit}
+            onToggle={H.toggle}
+            onLongRow={H.longRow}
+            onAddSet={H.addSet(b.position)}
+            onWarmup={suggestWarmup && b.position === firstWarmupPos && !b.rows.some((r) => r.kind === 'warmup') ? H.warmup(b.position) : undefined}
+            onMenu={H.menu(b.position)}
           />
         ))}
         <Animated.View entering={FadeInDown.delay(200)}>
@@ -355,4 +357,66 @@ function Stat({ label, value }: { label: string; value: string }) {
       <Text style={{ fontFamily: t.f.medium, fontSize: 12, color: t.c.muted }}>{label}</Text>
     </View>
   );
+}
+
+
+// ───────── Мемоизация карточек ─────────
+
+type LiveRef = { current: { toggle: (r: SetLog) => void; blocks: { plan: { exercise: string }; rows: SetLog[] }[]; rows: SetLog[]; sessionId: number } };
+type Setters = { setEdit: (e: Edit) => void; setRirRow: (r: SetLog) => void; setRowMenu: (r: SetLog) => void; setMenu: (p: number) => void; push: (u: string) => void };
+
+function makeHandlers(live: LiveRef, set: Setters) {
+  const per = <F,>(make: (pos: number) => F) => {
+    const m = new Map<number, F>();
+    return (pos: number) => {
+      let f = m.get(pos);
+      if (!f) m.set(pos, (f = make(pos)));
+      return f;
+    };
+  };
+  const ex = (pos: number) => live.current.blocks[pos]?.plan.exercise ?? '';
+  return {
+    toggle: (r: SetLog) => live.current.toggle(r),
+    edit: (row: SetLog, f: NumberField | 'rir') => (f === 'rir' ? set.setRirRow(row) : set.setEdit({ row, field: f })),
+    longRow: (row: SetLog) => set.setRowMenu(row),
+    variant: per((pos) => (v: string) => switchVariant(live.current.sessionId, pos, ex(pos), v)),
+    sides: per((pos) => (m: 'both' | 'each') => {
+      if (!switchSides(live.current.sessionId, pos, ex(pos), m)) toast('Нельзя переключить: уже есть выполненные подходы', 'info');
+    }),
+    info: per((pos) => () => set.push(`/exercise/${ex(pos)}`)),
+    addSet: per((pos) => () => addSet(live.current.sessionId, pos, live.current.rows)),
+    warmup: per((pos) => () => {
+      const n = addWarmups(live.current.sessionId, pos, live.current.rows);
+      toast(n ? `Добавлено ${n} ${plural(n, 'разминочный подход', 'разминочных подхода', 'разминочных подходов')}` : 'Для такого веса разминка не нужна', 'flame');
+    }),
+    menu: per((pos) => () => set.setMenu(pos)),
+  };
+}
+
+// Сравнение данных карточки по содержимому: после записи в базу строки приходят новыми объектами
+const json = (v: unknown) => JSON.stringify(v);
+const MemoCard = memo(ExerciseCard, (a: ComponentProps<typeof ExerciseCard>, b: ComponentProps<typeof ExerciseCard>) => {
+  for (const k of Object.keys(b) as (keyof typeof b)[]) {
+    const x = a[k];
+    const y = b[k];
+    if (Object.is(x, y)) continue;
+    if (typeof x === 'function' || typeof y === 'function') return false;
+    if (k === 'rows' || k === 'last' || k === 'plan' || k === 'def') {
+      if (json(x) !== json(y)) return false;
+      continue;
+    }
+    return false;
+  }
+  return Object.keys(a).length === Object.keys(b).length;
+});
+
+/** Время тренировки: тикает само, не перерисовывая весь экран */
+function Elapsed({ from, to, style }: { from: number; to: number | null; style: ComponentProps<typeof Text>['style'] }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (to) return;
+    const i = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(i);
+  }, [to]);
+  return <Text style={style}>{clock(((to ?? now) - from) / 1000)}</Text>;
 }

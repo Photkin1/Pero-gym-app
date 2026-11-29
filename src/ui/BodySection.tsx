@@ -8,6 +8,7 @@ import { num, parseNum } from '../core/units';
 import { MEASURES, MEASURE_RU, upsertBody, type BodyMetric, type Measure } from '../db/repo';
 import { Btn, Card, Chip, Press, Row, Sheet, Txt, toast, success } from './kit';
 import { LineChart, dayKey, type Point } from './charts';
+import { rollingAvg, bucketAvg } from '../core/series';
 
 const DAY = 86400000;
 const ts = (date: string) => new Date(date + 'T00:00:00').getTime();
@@ -22,29 +23,7 @@ const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 type Period = '1m' | '3m' | 'all';
 const PERIOD_DAYS: Record<Period, number> = { '1m': 31, '3m': 92, all: 1e5 };
 
-/** Для каждого взвешивания — среднее за 7 дней до него включительно */
-export function rollingAvg(pts: Point[], days = 7): Point[] {
-  return pts.map((p) => {
-    const win = pts.filter((q) => q.x <= p.x && q.x > p.x - days * DAY);
-    return { x: p.x, y: mean(win.map((q) => q.y)) };
-  });
-}
-
-/** Каждая точка — среднее взвешиваний за 3 дня (окна считаются от сегодняшнего дня назад) */
-export function bucketAvg(pts: Point[], days = 3): Point[] {
-  if (!pts.length) return [];
-  const end = new Date();
-  end.setHours(0, 0, 0, 0);
-  const endMs = end.getTime() + DAY;
-  const groups = new Map<number, Point[]>();
-  for (const p of pts) {
-    const k = Math.floor((endMs - p.x - 1) / (days * DAY));
-    groups.set(k, [...(groups.get(k) ?? []), p]);
-  }
-  return [...groups.entries()]
-    .sort((a, b) => b[0] - a[0])
-    .map(([, g]) => ({ x: mean(g.map((p) => p.x)), y: mean(g.map((p) => p.y)) }));
-}
+export { rollingAvg, bucketAvg } from '../core/series';
 
 const monthsAgo = (ms: number) => {
   const d = Math.round((Date.now() - ms) / DAY);

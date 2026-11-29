@@ -1,6 +1,6 @@
 // Конструктор программы: дни, расписание, упражнения. Все изменения сохраняются сразу.
 import { useEffect, useMemo, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View, Platform } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import { useTheme } from '../../theme';
@@ -14,6 +14,9 @@ import { Btn, Card, Chip, Field, IconBtn, Press, Row, Screen, SectionTitle, Segm
 import { ExerciseArt } from '../../ui/ExerciseArt';
 import { Icon } from '../../ui/Icon';
 import { RirExplainer } from '../../ui/workout';
+
+// В браузере анимации раскладки меряют DOM на каждой перерисовке — там без них
+const WEB = Platform.OS === 'web';
 
 const RIR_CHOICES = ['0', '0-1', '1', '1-2', '2', '2-3', '3'];
 const REST_CHOICES = [45, 60, 90, 120, 150, 180, 240];
@@ -166,7 +169,7 @@ export default function ProgramEditor() {
           const d = defs.get(x.exercise);
           const v = d?.variants?.find((vv) => vv.id === x.variant);
           return (
-            <Animated.View key={`${x.exercise}-${i}`} layout={LinearTransition.springify().damping(18)} entering={FadeIn}>
+            <Animated.View key={`${x.exercise}-${i}`} layout={WEB ? undefined : LinearTransition.duration(180)} entering={FadeIn}>
               <Press onPress={() => setEditIdx(i)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: t.c.chip, borderRadius: t.r.md, padding: 8 }}>
                 <ExerciseArt def={d} variantId={x.variant ?? null} size={40} />
                 <View style={{ flex: 1 }}>

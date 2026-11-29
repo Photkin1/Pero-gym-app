@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Share, Text, View } from 'react-native';
+import { Share, Text, View, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import Animated, { FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { useTheme } from '../../theme';
@@ -13,6 +13,9 @@ import { pickTextFile, shareAiKit, shareProgram } from '../../features/files';
 import { Btn, Card, Chip, IconBtn, Row, Screen, SectionTitle, Sheet, Txt, toast } from '../../ui/kit';
 import { ZoneBars } from '../../ui/charts';
 import { Icon } from '../../ui/Icon';
+
+// В браузере анимации раскладки меряют DOM на каждой перерисовке — там без них
+const WEB = Platform.OS === 'web';
 
 const LEVEL: Record<string, string> = { beginner: 'новичок', intermediate: 'средний', advanced: 'опытный' };
 
@@ -115,7 +118,7 @@ export default function ProgramTab() {
 
       <SectionTitle>Другие программы</SectionTitle>
       {others.map((p) => (
-        <Animated.View key={p.id} layout={LinearTransition}>
+        <Animated.View key={p.id} layout={WEB ? undefined : LinearTransition}>
           <Card style={{ gap: 10 }}>
             <Row>
               <View style={{ flex: 1 }}>

@@ -1,6 +1,6 @@
 // Элементы экрана тренировки: строка подхода, карточка упражнения, ввод чисел, выбор RIR, таймер отдыха.
 import { useEffect, useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Text, TextInput, View, Platform } from 'react-native';
 import Animated, { FadeIn, FadeInDown, LinearTransition, ZoomIn, useAnimatedStyle, withTiming, interpolateColor, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme';
@@ -11,6 +11,9 @@ import { Btn, Chip, IconBtn, Press, Row, Segmented, Sheet, Txt, tap } from './ki
 import { Icon } from './Icon';
 import { ExerciseArt } from './ExerciseArt';
 import { addRest, setRestOverColor, stopRest, useRest } from '../features/timer';
+
+// В браузере анимации раскладки меряют DOM на каждой перерисовке — там без них
+const WEB = Platform.OS === 'web';
 
 // ───────── Что такое RIR ─────────
 
@@ -150,22 +153,27 @@ function Cell({ value, placeholder, onPress, active, width }: { value: string | 
   );
 }
 
+function useDoneBg(done: boolean, color: string) {
+  const p = useSharedValue(done ? 1 : 0);
+  useEffect(() => {
+    p.value = withTiming(done ? 1 : 0, { duration: 260 });
+  }, [done, p]);
+  return useAnimatedStyle(() => ({ backgroundColor: interpolateColor(p.value, [0, 1], ['rgba(0,0,0,0)', color]) }));
+}
+
 export function SetRow({ row, label, prev, def, plan, active, onEdit, onToggle, onLong, repsPlaceholder }: {
   row: SetLog; label: string; prev: string; def?: ExerciseDef; plan: PlannedExercise; active: boolean;
   onEdit: (f: NumberField | 'rir') => void; onToggle: () => void; onLong: () => void; repsPlaceholder: string;
 }) {
   const t = useTheme();
   const done = !!row.completedAt;
-  const p = useSharedValue(done ? 1 : 0);
-  useEffect(() => {
-    p.value = withTiming(done ? 1 : 0, { duration: 260 });
-  }, [done, p]);
-  const bg = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(p.value, [0, 1], ['rgba(0,0,0,0)', t.c.done]) }));
+  // WEB — константа платформы, порядок хуков между отрисовками не меняется
+  const bg = WEB ? null : useDoneBg(done, t.c.done);
   const isTime = def?.type === 'time';
   const rir = row.rir == null ? null : row.rir >= 4 ? '4+' : String(row.rir);
   return (
     <Press onLongPress={onLong} haptic={false} scaleTo={1}>
-      <Animated.View style={[{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4, paddingHorizontal: 4, borderRadius: t.r.sm }, bg]}>
+      <Animated.View style={[{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4, paddingHorizontal: 4, borderRadius: t.r.sm }, WEB ? ({ backgroundColor: done ? t.c.done : 'rgba(0,0,0,0)', transitionProperty: 'background-color', transitionDuration: '260ms' } as object) : bg]}>
         <Text style={{ width: 30, textAlign: 'center', fontFamily: t.f.bold, fontSize: 13.5, color: row.kind === 'warmup' ? t.c.warm : t.c.muted }}>{label}</Text>
         <Text numberOfLines={1} style={{ width: 62, textAlign: 'center', fontFamily: t.f.body, fontSize: 12.5, color: t.c.muted }}>{prev}</Text>
         {isTime ? (
@@ -221,7 +229,7 @@ export function ExerciseCard({ index, plan, def, rows, last, hint, hintKind, var
     return r.side === 'left' ? `${n}Л` : r.side === 'right' ? `${n}П` : `${n}`;
   };
   return (
-    <Animated.View entering={FadeInDown.delay(Math.min(index, 6) * 50).duration(350)} layout={LinearTransition.springify().damping(20)}>
+    <Animated.View entering={FadeInDown.delay(Math.min(index, 6) * 50).duration(350)} layout={WEB ? undefined : LinearTransition.duration(180)}>
       <View style={{ backgroundColor: t.c.card, borderRadius: t.r.lg, padding: 12, borderWidth: t.border, borderColor: t.c.line, gap: 10, ...(t.shadow ? { shadowColor: '#1f3cff', shadowOpacity: 0.1, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 2 } : null) }}>
         <Row gap={12} style={{ alignItems: 'flex-start' }}>
           <Press onPress={onInfo}>
@@ -283,7 +291,7 @@ export function ExerciseCard({ index, plan, def, rows, last, hint, hintKind, var
             <View style={{ width: 38 }} />
           </View>
           {rows.map((r) => (
-            <Animated.View key={r.id} entering={FadeIn.duration(250)} layout={LinearTransition}>
+            <Animated.View key={r.id} entering={FadeIn.duration(250)} layout={WEB ? undefined : LinearTransition}>
               <SetRow
                 row={r} label={labelOf(r)} prev={prevOf(r)} def={def} plan={plan} active={r.id === activeRowId}
                 onEdit={(f) => onEdit(r, f)} onToggle={() => onToggle(r)} onLong={() => onLongRow(r)} repsPlaceholder={repsPh(r)}

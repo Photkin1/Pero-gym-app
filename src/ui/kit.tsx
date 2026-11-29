@@ -1,11 +1,11 @@
 // Базовые элементы интерфейса. Экраны собираются только из них, поэтому темы и анимации работают везде одинаково.
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import {
-  Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import Animated, {
-  Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withSpring, withTiming,
+  Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -57,7 +57,38 @@ function splitStyle(style: StyleProp<ViewStyle>) {
   return { outer: outer as ViewStyle, inner: inner as ViewStyle };
 }
 
-export function Press({ onPress, onLongPress, style, children, disabled, haptic = true, scaleTo = 0.97, hitSlop }: { onPress?: () => void; onLongPress?: () => void; style?: StyleProp<ViewStyle>; children: ReactNode; disabled?: boolean; haptic?: boolean; scaleTo?: number; hitSlop?: number }) {
+const WEB_UI = Platform.OS === 'web';
+const WEB_PRESS = { transitionProperty: 'transform', transitionDuration: '90ms' } as unknown as ViewStyle;
+
+type PressProps = { onPress?: () => void; onLongPress?: () => void; style?: StyleProp<ViewStyle>; children: ReactNode; disabled?: boolean; haptic?: boolean; scaleTo?: number; hitSlop?: number };
+
+// В браузере нажатие анимирует CSS: у Reanimated каждый useAnimatedStyle пересчитывается в JS
+// при каждой перерисовке, а кнопок на экране тренировки сотни.
+export const Press = WEB_UI ? PressWeb : PressNative;
+
+function PressWeb({ onPress, onLongPress, style, children, disabled, haptic = true, scaleTo = 0.97, hitSlop }: PressProps) {
+  const { outer, inner } = splitStyle(style);
+  {
+    return (
+      <Pressable
+        disabled={disabled}
+        hitSlop={hitSlop}
+        onPress={() => {
+          if (haptic) tap();
+          onPress?.();
+        }}
+        onLongPress={onLongPress}
+        style={outer}
+      >
+        {({ pressed }) => (
+          <View style={[inner, { transform: [{ scale: pressed ? scaleTo : 1 }] }, WEB_PRESS, disabled && { opacity: 0.45 }]}>{children}</View>
+        )}
+      </Pressable>
+    );
+  }
+}
+
+function PressNative({ onPress, onLongPress, style, children, disabled, haptic = true, scaleTo = 0.97, hitSlop }: PressProps) {
   const s = useSharedValue(1);
   const { outer, inner } = splitStyle(style);
   const a = useAnimatedStyle(() => ({ transform: [{ scale: s.value }] }));
@@ -65,8 +96,9 @@ export function Press({ onPress, onLongPress, style, children, disabled, haptic 
     <Pressable
       disabled={disabled}
       hitSlop={hitSlop}
-      onPressIn={() => (s.value = withSpring(scaleTo, { damping: 20, stiffness: 400 }))}
-      onPressOut={() => (s.value = withSpring(1, { damping: 14, stiffness: 300 }))}
+      // Короткие tween вместо пружины: пружина «досчитывается» ещё ~0,5 с, а в браузере каждый её кадр — работа JS
+      onPressIn={() => (s.value = withTiming(scaleTo, { duration: 70 }))}
+      onPressOut={() => (s.value = withTiming(1, { duration: 110 }))}
       onPress={() => {
         if (haptic) tap();
         onPress?.();

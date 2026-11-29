@@ -93,6 +93,7 @@ function native(s: NonNullable<RestState>) {
 
 let tick: ReturnType<typeof setInterval> | null = null;
 let buzzed = false;
+let lastSec = NaN;
 function ensureTick() {
   if (tick) return;
   tick = setInterval(() => {
@@ -103,7 +104,12 @@ function ensureTick() {
       // В шторке: время вышло, дальше считаем вверх без звука
       if (Platform.OS === 'web') webChime();
     }
-    emit();
+    // Перерисовываем плашку, только когда меняется показываемая секунда
+    const sec = Math.floor((Date.now() - state.endsAt) / 1000);
+    if (sec !== lastSec) {
+      lastSec = sec;
+      emit();
+    }
   }, 250);
 }
 

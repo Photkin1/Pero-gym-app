@@ -4,6 +4,7 @@ import * as SQLite from 'expo-sqlite';
 import { Platform } from 'react-native';
 
 import { openEngine, type WebDb } from './engine';
+import { readTables, writeTables } from './sqlTables';
 
 const NAME = 'pero.db';
 const WEB = Platform.OS === 'web';
@@ -20,13 +21,48 @@ function open(): SQLite.SQLiteDatabase {
 
 // База открывается при первом обращении. В браузере SQLite живёт прямо в странице (sql.js, см. engine.web.ts),
 // поэтому там сначала нужно дождаться prepareDb(), а дальше синхронный API работает как на телефоне.
+// Попутно запоминаем, какие таблицы читаются и пишутся: экран перерисовывается,
+// только если изменились таблицы, из которых он читал (см. useLive в hooks.ts).
 export const db = new Proxy({} as SQLite.SQLiteDatabase, {
   get(_, key) {
     const d = open();
     const v = Reflect.get(d, key, d);
-    return typeof v === 'function' ? v.bind(d) : v;
+    if (typeof v !== 'function') return v;
+    if (key === 'getAllSync' || key === 'getFirstSync') {
+      return (sql: string, ...params: unknown[]) => {
+        if (tracking) for (const t of readTables(sql)) tracking.add(t);
+        return (v as (...a: unknown[]) => unknown).call(d, sql, ...params);
+      };
+    }
+    if (key === 'runSync' || key === 'execSync') {
+      return (sql: string, ...params: unknown[]) => {
+        markWrites(sql);
+        return (v as (...a: unknown[]) => unknown).call(d, sql, ...params);
+      };
+    }
+    return v.bind(d);
   },
 });
+
+let tracking: Set<string> | null = null;
+/** Выполняет read и возвращает результат вместе со списком прочитанных таблиц */
+export function track<T>(read: () => T): { value: T; tables: Set<string> } {
+  const prev = tracking;
+  const tables = new Set<string>();
+  tracking = tables;
+  try {
+    return { value: read(), tables };
+  } finally {
+    tracking = prev;
+  }
+}
+let pendingAll = false;
+const pending = new Set<string>();
+function markWrites(sql: string) {
+  const w = writeTables(sql);
+  if (!w) pendingAll = true;
+  else for (const t of w) pending.add(t);
+}
 
 export async function prepareDb() {
   if (!WEB) return;
@@ -134,13 +170,17 @@ export function migrate() {
 // ───────── Подписка на изменения ─────────
 // Экраны перечитывают данные, когда что-то записано. Без внешних библиотек состояния.
 
-type Listener = () => void;
+/** changed = null — изменилось неизвестно что, перечитать всё */
+type Listener = (changed: ReadonlySet<string> | null) => void;
 const listeners = new Set<Listener>();
 let version = 0;
 
 export function notify() {
   version++;
-  listeners.forEach((l) => l());
+  const changed = pendingAll || pending.size === 0 ? null : new Set(pending);
+  pending.clear();
+  pendingAll = false;
+  listeners.forEach((l) => l(changed));
 }
 export function subscribe(l: Listener) {
   listeners.add(l);
