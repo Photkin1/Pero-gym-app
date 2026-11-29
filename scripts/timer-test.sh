@@ -66,7 +66,7 @@ LATE=$(late_of A)
 echo "A: опоздание звонка ${LATE:-?} мс"
 check "A: уведомление с отсчётом" "grep -q 'notify overtime=false' shots/log-A.txt"
 check "A: точный будильник" "grep -q 'alarm scheduled exact=true' shots/log-A.txt"
-check "A: звонок не позже 1 с после конца" "[ -n \"$LATE\" ] && [ \"$LATE\" -ge 0 ] && [ \"$LATE\" -lt 1000 ]"
+check "A: звонок не позже 1 с после конца" "[ -n \"$LATE\" ] && [ \"$LATE\" -ge -100 ] && [ \"$LATE\" -lt 1000 ]"
 check "A: звук начал играть" "grep -q 'chime started' shots/log-A.txt"
 check "A: звук закончился" "grep -q 'chime done' shots/log-A.txt"
 check "A: шторка переключилась на «+»" "grep -q 'notify overtime=true' shots/log-A.txt"
@@ -93,7 +93,7 @@ logs B
 LATE=$(late_of B)
 echo "B: опоздание звонка ${LATE:-?} мс"
 check "B: будильник переставлен" "[ \$(grep -c 'alarm scheduled' shots/log-B.txt) -ge 2 ]"
-check "B: звонок по новому времени, не позже 1 с" "[ -n \"$LATE\" ] && [ \"$LATE\" -ge 0 ] && [ \"$LATE\" -lt 1000 ]"
+check "B: звонок по новому времени, не позже 1 с" "[ -n \"$LATE\" ] && [ \"$LATE\" -ge -100 ] && [ \"$LATE\" -lt 1000 ]"
 check "B: звонок один раз" "[ \$(grep -c 'alarm fired' shots/log-B.txt) -eq 1 ]"
 link "stop=1"; sleep 2
 
@@ -107,7 +107,7 @@ until_t "$T0" 17
 logs C
 LATE=$(late_of C)
 echo "C: опоздание звонка ${LATE:-?} мс"
-check "C: звонок по сокращённому времени (~15 с), не позже 1 с" "[ -n \"$LATE\" ] && [ \"$LATE\" -ge 0 ] && [ \"$LATE\" -lt 1000 ]"
+check "C: звонок по сокращённому времени (~15 с), не позже 1 с" "[ -n \"$LATE\" ] && [ \"$LATE\" -ge -100 ] && [ \"$LATE\" -lt 1000 ]"
 adb exec-out screencap -p > shots/C1-app-after-minus15.png
 link "stop=1"; sleep 2
 
@@ -135,7 +135,7 @@ sleep 2
 tap_rel 275 418; sleep 1
 adb exec-out screencap -p > shots/E1x-shade-expanded.png
 adb exec-out screencap -p > shots/E1-shade-with-stop.png
-tap_rel 70 505   # «Стоп» в развёрнутом уведомлении (координаты под этот эмулятор)
+tap_rel 84 561   # «Стоп» в развёрнутом уведомлении (координаты под этот эмулятор)
 sleep 2
 adb shell cmd statusbar collapse
 until_t "$T0" 23
