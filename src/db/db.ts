@@ -3,88 +3,37 @@
 import * as SQLite from 'expo-sqlite';
 import { Platform } from 'react-native';
 
+import { openEngine, type WebDb } from './engine';
+
 const NAME = 'pero.db';
+const WEB = Platform.OS === 'web';
 let handle: SQLite.SQLiteDatabase | null = null;
-function open() {
+let web: WebDb | null = null;
+function open(): SQLite.SQLiteDatabase {
+  if (WEB) {
+    if (!web) throw new Error('База ещё не открыта');
+    return web as unknown as SQLite.SQLiteDatabase;
+  }
   if (!handle) handle = SQLite.openDatabaseSync(NAME);
   return handle;
 }
 
-// База открывается при первом обращении. В браузере SQLite живёт в воркере,
+// База открывается при первом обращении. В браузере SQLite живёт прямо в странице (sql.js, см. engine.web.ts),
 // поэтому там сначала нужно дождаться prepareDb(), а дальше синхронный API работает как на телефоне.
 export const db = new Proxy({} as SQLite.SQLiteDatabase, {
   get(_, key) {
     const d = open();
-    if (WEB) {
-      if (key === 'getAllSync' || key === 'getFirstSync') return cachedRead(d, key);
-      if (key === 'runSync') return (sql: string, ...params: unknown[]) => (invalidate(sql), (d.runSync as (s: string, ...p: unknown[]) => unknown)(sql, ...params));
-      if (key === 'execSync') return (sql: string) => (readCache.clear(), d.execSync(sql));
-      if (key === 'withTransactionSync')
-        return (fn: () => void) => {
-          try {
-            d.withTransactionSync(fn);
-          } catch (e) {
-            readCache.clear();
-            throw e;
-          }
-        };
-    }
     const v = Reflect.get(d, key, d);
     return typeof v === 'function' ? v.bind(d) : v;
   },
 });
 
-// В браузере каждый запрос — это поход в отдельный поток и обратно, в Safari это медленно.
-// Поэтому результаты чтения кешируются, пока не изменится одна из таблиц, из которых они читались.
-const WEB = Platform.OS === 'web';
-type Cached = { tables: string[]; value: unknown };
-const readCache = new Map<string, Cached>();
-const tablesOf = (sql: string) => [...sql.matchAll(/\b(?:FROM|JOIN)\s+([A-Za-z_]+)/gi)].map((m) => m[1].toLowerCase());
-function invalidate(sql: string) {
-  const m = sql.match(/^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+([A-Za-z_]+)/i);
-  if (!m) return readCache.clear();
-  const t = m[1].toLowerCase();
-  for (const [k, c] of readCache) if (c.tables.includes(t)) readCache.delete(k);
-}
-function cachedRead(d: SQLite.SQLiteDatabase, key: 'getAllSync' | 'getFirstSync') {
-  return (sql: string, ...params: unknown[]) => {
-    const k = `${key}\u0000${sql}\u0000${JSON.stringify(params)}`;
-    let c = readCache.get(k);
-    if (!c) {
-      const value = (d[key] as (s: string, ...p: unknown[]) => unknown)(sql, ...params);
-      c = { tables: tablesOf(sql), value };
-      if (c.tables.length && !/^\s*PRAGMA/i.test(sql)) readCache.set(k, c);
-    }
-    // Копия, чтобы случайное изменение результата не испортило кеш
-    return c.value == null ? c.value : structuredClone(c.value);
-  };
-}
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 export async function prepareDb() {
-  if (Platform.OS !== 'web') return;
+  if (!WEB) return;
   const g = globalThis as { crossOriginIsolated?: boolean; navigator?: Navigator };
   // Просим постоянное хранилище, чтобы браузер сам не стёр данные (Safari чистит сайты через ~7 дней без визитов)
   g.navigator?.storage?.persist?.().catch(() => {});
-  // Первая загрузка без изоляции: service worker сейчас сам перезагрузит страницу.
-  // Не трогаем базу, иначе эта страница займёт файлы и новая не сможет их открыть.
-  if (g.crossOriginIsolated === false && g.navigator?.serviceWorker) {
-    for (let i = 0; i < 40 && !g.crossOriginIsolated; i++) await sleep(100);
-  }
-  // Файлы базы может ещё держать прошлая вкладка или прошлая загрузка страницы (Safari отпускает их не сразу)
-  let last: unknown;
-  for (let i = 0; i < 8; i++) {
-    try {
-      await SQLite.openDatabaseAsync(NAME);
-      return;
-    } catch (e) {
-      last = e;
-      if (/SharedArrayBuffer/.test(String(e))) break;
-      await sleep(300 + i * 300);
-    }
-  }
-  throw last;
+  web = await openEngine(NAME);
 }
 
 const MIGRATIONS: string[] = [
