@@ -1,13 +1,21 @@
-// Таймер отдыха в шторке и на экране блокировки (только Android). На остальных платформах ничего не делает.
+// Таймер отдыха в шторке и на экране блокировки + звонок в конце (только Android).
+// На остальных платформах модуля нет: available = false, вызовы ничего не делают.
 import { Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 
-type Native = { show(endsAt: number, title: string, body: string, overtime: boolean): void; hide(): void };
+type Native = {
+  show(endsAt: number, title: string, body: string, endTitle: string, endBody: string, endColor: string): void;
+  hide(): void;
+};
 const M = Platform.OS === 'android' ? requireOptionalNativeModule<Native>('RestTimer') : null;
 
-export function showRestNotification(endsAt: number, title: string, body: string, overtime: boolean) {
+/** Есть ли нативный таймер: тогда звонок в конце делает он (точный будильник), а не уведомление */
+export const restTimerAvailable = !!M;
+
+/** До endsAt — отсчёт вниз, в endsAt — звонок ~5 с, дальше счёт «+» цветом endColor */
+export function showRestNotification(endsAt: number, o: { title: string; body: string; endTitle: string; endBody: string; endColor: string }) {
   try {
-    M?.show(endsAt, title, body, overtime);
+    M?.show(endsAt, o.title, o.body, o.endTitle, o.endBody, o.endColor);
   } catch {}
 }
 export function hideRestNotification() {

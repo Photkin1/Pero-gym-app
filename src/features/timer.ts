@@ -6,7 +6,7 @@ import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Haptics from 'expo-haptics';
 import { updateSet } from '../db/repo';
-import { hideRestNotification, showRestNotification } from '../../modules/rest-timer';
+import { hideRestNotification, restTimerAvailable, showRestNotification } from '../../modules/rest-timer';
 
 export type RestState = {
   /** Подход, после которого отдыхаем: в него запишем фактическое время отдыха */
@@ -34,7 +34,13 @@ Notifications.setNotificationHandler({
 
 let channelReady = false;
 async function ensurePermission() {
-  if (Platform.OS === 'android' && !channelReady) {
+  if (Platform.OS === 'android' && restTimerAvailable && !channelReady) {
+    // Старые каналы уведомления о конце отдыха больше не нужны: звонит нативный таймер
+    await Notifications.deleteNotificationChannelAsync('rest').catch(() => {});
+    await Notifications.deleteNotificationChannelAsync('rest-end').catch(() => {});
+    channelReady = true;
+  }
+  if (Platform.OS === 'android' && !channelReady && !restTimerAvailable) {
     // Новый канал: у старого 'rest' был короткий системный звук, а звук канала потом не поменять
     await Notifications.deleteNotificationChannelAsync('rest').catch(() => {});
     await Notifications.setNotificationChannelAsync('rest-end', {
@@ -55,6 +61,8 @@ async function ensurePermission() {
 async function schedule(endsAt: number, label: string): Promise<string | null> {
   try {
     if (!(await ensurePermission())) return null;
+    // На Android звонит нативный таймер (точный будильник), отдельное уведомление не нужно
+    if (restTimerAvailable) return null;
     const seconds = Math.max(1, Math.round((endsAt - Date.now()) / 1000));
     return await Notifications.scheduleNotificationAsync({
       content: { title: 'Отдых закончился', body: `Следующий подход: ${label}`, sound: 'rest_end.wav' },
@@ -68,6 +76,21 @@ async function cancel(id: string | null) {
   if (id) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
 }
 
+// Цвет счёта «+» в шторке берём из темы (как у таймера в приложении)
+let overColor = '#e8b04b';
+export function setRestOverColor(c: string) {
+  overColor = c;
+}
+function native(s: NonNullable<RestState>) {
+  showRestNotification(s.endsAt, {
+    title: 'Отдых',
+    body: `Дальше: ${s.label}`,
+    endTitle: 'Отдых закончился',
+    endBody: `Пора работать · ${s.label}`,
+    endColor: overColor,
+  });
+}
+
 let tick: ReturnType<typeof setInterval> | null = null;
 let buzzed = false;
 function ensureTick() {
@@ -78,7 +101,6 @@ function ensureTick() {
       buzzed = true;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
       // В шторке: время вышло, дальше считаем вверх без звука
-      showRestNotification(state.endsAt, 'Отдых закончился', `Сверх отдыха · ${state.label}`, true);
       if (Platform.OS === 'web') webChime();
     }
     emit();
@@ -94,7 +116,7 @@ export async function startRest(setId: number, plannedS: number, label: string) 
   emit();
   const id = await schedule(state.endsAt, label);
   // После schedule: там же спрашивается разрешение на уведомления
-  if (state && state.setId === setId) showRestNotification(state.endsAt, 'Отдых', `Дальше: ${label}`, Date.now() >= state.endsAt);
+  if (state && state.setId === setId) native(state);
   if (state && state.setId === setId) state = { ...state, notificationId: id };
 }
 
@@ -105,7 +127,7 @@ export async function addRest(deltaS: number) {
   buzzed = Date.now() >= endsAt;
   state = { ...state, endsAt, plannedS: Math.round((endsAt - state.startedAt) / 1000), notificationId: null };
   emit();
-  showRestNotification(endsAt, buzzed ? 'Отдых закончился' : 'Отдых', buzzed ? `Сверх отдыха · ${state.label}` : `Дальше: ${state.label}`, buzzed);
+  native(state);
   const id = await schedule(endsAt, state.label);
   if (state) state = { ...state, notificationId: id };
 }

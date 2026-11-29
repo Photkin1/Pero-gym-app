@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingBottom="6dp">
+  <Chronometer
+      android:id="@+id/rt_time"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:textAppearance="@style/TextAppearance.Compat.Notification.Title"
+      android:textSize="48sp"
+      android:fontFamily="sans-serif-medium"
+      android:includeFontPadding="false"
+      android:singleLine="true" />
+  <TextView
+      android:id="@+id/rt_title"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="2dp"
+      android:textAppearance="@style/TextAppearance.Compat.Notification.Title"
+      android:singleLine="true"
+      android:ellipsize="end" />
+  <TextView
+      android:id="@+id/rt_body"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:textAppearance="@style/TextAppearance.Compat.Notification"
+      android:singleLine="true"
+      android:ellipsize="end" />
+</LinearLayout>

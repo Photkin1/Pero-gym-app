@@ -1,0 +1,56 @@
+# Автотест таймера отдыха на эмуляторе Android: собирает APK под x86_64 и гоняет scripts/timer-test.sh.
+# Скриншоты шторки и экрана блокировки, логи — в артефакте timer-test.
+name: Timer test (Android emulator)
+
+on:
+  push:
+    branches: [pero-v1]
+    paths: ['modules/rest-timer/**', 'src/features/timer.ts', 'src/app/dev-rest.tsx', 'scripts/timer-test.sh', '.github/workflows/timer-test.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: timer-test
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - run: node scripts/gen-data.mjs
+      - run: npx expo prebuild --platform android --no-install
+      - name: Build APK (x86_64 for emulator)
+        working-directory: android
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
+      - run: cp android/app/build/outputs/apk/release/app-release.apk app.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run timer test on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
+          script: ./scripts/timer-test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timer-test
+          path: shots/

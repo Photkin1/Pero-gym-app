@@ -10,7 +10,7 @@ import { clock, num, parseNum, parseRange, rangeLabel, restLabel } from '../core
 import { Btn, Chip, IconBtn, Press, Row, Segmented, Sheet, Txt, tap } from './kit';
 import { Icon } from './Icon';
 import { ExerciseArt } from './ExerciseArt';
-import { addRest, stopRest, useRest } from '../features/timer';
+import { addRest, setRestOverColor, stopRest, useRest } from '../features/timer';
 
 // ───────── Что такое RIR ─────────
 
@@ -309,6 +309,7 @@ export function RestBar({ pending, onStart }: { pending: { setId: number; planne
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const rest = useRest();
+  setRestOverColor(t.c.warm);
   if (!rest && !pending) return null;
   const wrap = { position: 'absolute' as const, left: 12, right: 12, bottom: insets.bottom + 12 };
   if (!rest && pending) {
