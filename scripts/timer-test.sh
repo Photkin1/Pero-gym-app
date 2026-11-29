@@ -13,7 +13,8 @@ logs() { adb logcat -d -s PeroRestTimer:* ReactNativeJS:* AndroidRuntime:E > "sh
 # Ждать до момента T0 + n секунд
 until_t() { local now; now=$(date +%s.%N); local w; w=$(echo "$1 + $2 - $now" | bc); if [ "$(echo "$w > 0" | bc)" = 1 ]; then sleep "$w"; fi; }
 # Текст элементов на экране (uiautomator): так проверяем, что реально видно в шторке
-ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml > "shots/$1.xml"; }
+ui() { adb shell uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1 || true; adb shell cat /data/local/tmp/ui.xml > "shots/$1.xml" 2>/dev/null || true; }
+tap_attr() { local b; b=$(grep -o "$2[^>]*bounds=\"\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]\"" "shots/$1.xml" | tail -1 | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | tr -d '[]' | tr ',' ' '); [ -z "$b" ] && return 1; set -- $b; adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); }
 tap_text() { local b; b=$(grep -o "text=\"$2\"[^>]*bounds=\"\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]\"" "shots/$1.xml" | head -1 | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | tr -d '[]' | tr ',' ' '); [ -z "$b" ] && return 1; set -- $b; adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); }
 late_of() { grep -o 'late by [0-9-]* ms' "shots/log-$1.txt" | head -1 | grep -o '[0-9-]*'; }
 
@@ -44,6 +45,8 @@ until_t "$T0" 16.5
 adb shell dumpsys audio > shots/A-audio-during-chime.txt
 adb exec-out screencap -p > shots/A3-shade-overtime.png
 ui A3
+# кнопки видны только в развёрнутом уведомлении
+tap_attr A3 'resource-id="android:id/expand_button"[^>]*' || true; sleep 1; ui A3x; adb exec-out screencap -p > shots/A3x-shade-expanded.png
 until_t "$T0" 21
 adb exec-out screencap -p > shots/A4-shade-overtime-later.png
 adb shell dumpsys notification --noredact > shots/A-notification-overtime.txt
@@ -70,7 +73,7 @@ check "A: уведомление висит после конца" "grep -q 'id=
 check "A: в шторке во время отдыха отсчёт без «+» и «−»" "grep -qE 'text=\"0?0:[0-9]{2}\"' shots/A2.xml"
 check "A: в шторке после конца время с «+»" "grep -qE 'text=\"\\+0?0:[0-9]{2}\"' shots/A3.xml"
 check "A: в шторке после конца нет «−»" "! grep -qE 'text=\"(−|-)0?0:' shots/A3.xml"
-check "A: в уведомлении есть кнопка «Стоп»" "grep -qiE 'text=\"(Стоп|СТОП)\"' shots/A3.xml"
+check "A: в уведомлении есть кнопка «Стоп»" "grep -qiE 'text=\"(Стоп|СТОП)\"' shots/A3x.xml"
 link "stop=1"; sleep 2
 
 # ── B. Отдых 10 с, на 3-й секунде «+15» → звонок на 25-й ──
@@ -131,6 +134,7 @@ sleep 1
 adb shell cmd statusbar expand-notifications
 sleep 2
 ui E1
+tap_attr E1 'resource-id="android:id/expand_button"[^>]*' || true; sleep 1; ui E1
 adb exec-out screencap -p > shots/E1-shade-with-stop.png
 tap_text E1 "Стоп" || tap_text E1 "СТОП"
 sleep 2
