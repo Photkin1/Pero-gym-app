@@ -90,10 +90,14 @@ try {
   await measure('Вкладка Сегодня', () => clickText('Сегодня'));
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
 
-  // Данные сохраняются (IndexedDB) и переживают перезагрузку
+  // Данные сохраняются (IndexedDB) и переживают перезагрузку; заодно время повторного запуска
   await sleep(1000);
+  const t0 = Date.now();
   await p.reload({ waitUntil: 'load' });
   expect(await waitText('Тренировка идёт', 30000), 'после перезагрузки начатая тренировка на месте');
+  const startMs = Date.now() - t0;
+  console.log(`Повторный запуск до главного экрана: ${startMs} мс (с заставкой)`);
+  expect(startMs < 10000, `повторный запуск быстрее 10 с`);
   expect(/1 из \d+ подход/.test(await text()), 'после перезагрузки отмеченный подход сохранился');
 
   console.log('\nМс главного потока на действие (при обычной скорости CPU):');

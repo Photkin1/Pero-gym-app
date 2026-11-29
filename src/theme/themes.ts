@@ -18,6 +18,14 @@ import { Onest_700Bold } from '@expo-google-fonts/onest/700Bold';
 import { DancingScript_700Bold } from '@expo-google-fonts/dancing-script/700Bold';
 import { CormorantGaramond_500Medium_Italic } from '@expo-google-fonts/cormorant-garamond/500Medium_Italic';
 
+/** Шрифты каждой темы: при запуске грузим только нужные (в браузере все вместе — ~3,6 МБ) */
+export const THEME_FONTS: Record<'graphite' | 'chalk' | 'energy', Record<string, number>> = {
+  graphite: { Manrope_400Regular, Manrope_600SemiBold, Manrope_700Bold, Manrope_800ExtraBold },
+  chalk: { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold },
+  energy: { Unbounded_600SemiBold, Unbounded_700Bold, Onest_400Regular, Onest_500Medium, Onest_600SemiBold, Onest_700Bold },
+};
+export const LOGO_FONTS = { DancingScript_700Bold, CormorantGaramond_500Medium_Italic };
+
 export const FONTS = {
   Manrope_400Regular, Manrope_600SemiBold, Manrope_700Bold, Manrope_800ExtraBold,
   Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold,

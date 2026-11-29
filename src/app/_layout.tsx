@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Platform, Text, View } from 'react-native';
+import { Appearance, Platform, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import * as SystemUI from 'expo-system-ui';
-import { useFonts } from 'expo-font';
+import * as Font from 'expo-font';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { migrate, prepareDb } from '../db/db';
 import { patchBundledPrograms, seedIfEmpty } from '../db/repo';
 import { ThemeProvider, useTheme } from '../theme';
-import { FONTS } from '../theme/themes';
+import { FONTS, LOGO_FONTS, THEME_FONTS, type ThemeChoice } from '../theme/themes';
+import { getSetting } from '../db/repo';
 import { ToastHost } from '../ui/kit';
 import { AchievementHost } from '../ui/AchievementHost';
 import { Intro, isNewYearSeason } from '../ui/Intro';
@@ -22,11 +23,16 @@ import { ProfileSetup, profileDone } from '../ui/ProfileSetup';
 let dbReady = false;
 let dbError: string | null = null;
 const dbPromise = prepareDb()
-  .then(() => {
+  .then(async () => {
     migrate();
     seedIfEmpty();
     patchBundledPrograms();
+    // До первого кадра — только шрифты выбранной темы и логотипа, остальные темы догружаем потом
+    const choice = getSetting<ThemeChoice>('theme', 'system');
+    const id = choice === 'system' ? (Appearance.getColorScheme() === 'light' ? 'chalk' : 'graphite') : choice;
+    await Font.loadAsync({ ...(THEME_FONTS[id] ?? THEME_FONTS.graphite), ...LOGO_FONTS }).catch(() => {});
     dbReady = true;
+    setTimeout(() => Font.loadAsync(FONTS).catch(() => {}), 1500);
   })
   .catch((e: unknown) => {
     dbError = String((e as Error)?.message ?? e);
@@ -54,7 +60,6 @@ function Shell() {
 }
 
 export default function RootLayout() {
-  const [loaded] = useFonts(FONTS);
   const [ready, setReady] = useState(dbReady);
   const [fail, setFail] = useState<string | null>(null);
   useEffect(() => {
@@ -71,10 +76,10 @@ export default function RootLayout() {
     if (ready) setProfile(!profileDone());
   }, [ready]);
   useEffect(() => {
-    if (loaded && ready) SplashScreen.hideAsync().catch(() => {});
-  }, [loaded, ready]);
+    if (ready) SplashScreen.hideAsync().catch(() => {});
+  }, [ready]);
   if (fail && !ready) return <StartError text={fail} />;
-  if (!loaded || !ready) return null;
+  if (!ready) return null;
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>

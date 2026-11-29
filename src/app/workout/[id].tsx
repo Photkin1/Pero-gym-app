@@ -68,6 +68,14 @@ export default function WorkoutScreen() {
     });
   }, [session, rows, defs, sessionId, program]);
 
+  // Сначала рисуем 3 упражнения (экран открывается сразу), остальные — следующими кадрами
+  const [shown, setShown] = useState(3);
+  useEffect(() => {
+    if (shown >= blocks.length) return;
+    const id = setTimeout(() => setShown((n) => n + 3), 16);
+    return () => clearTimeout(id);
+  }, [shown, blocks.length]);
+
   const firstWarmupPos = blocks.find((b) => b.def?.type === 'weight' && Math.max(0, ...b.rows.map((r) => r.weight ?? 0)) >= 40)?.position;
   const activeRow = rows.find((r) => !r.completedAt) ?? null;
   const doneWork = rows.filter((r) => r.kind === 'work' && r.completedAt);
@@ -229,7 +237,7 @@ export default function WorkoutScreen() {
       </View>
 
       <ScrollView contentContainerStyle={{ padding: 12, gap: 12, paddingBottom: insets.bottom + 140 }} keyboardShouldPersistTaps="handled">
-        {blocks.map((b) => (
+        {blocks.slice(0, shown).map((b) => (
           <MemoCard
             key={`${b.position}-${b.plan.exercise}`}
             index={b.position}
