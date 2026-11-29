@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 
 type Native = {
+  addListener(event: 'onStop', cb: () => void): { remove(): void };
   show(endsAt: number, title: string, body: string, endTitle: string, endBody: string, endColor: string): void;
   hide(): void;
 };
@@ -22,4 +23,13 @@ export function hideRestNotification() {
   try {
     M?.hide();
   } catch {}
+}
+
+/** Нажали «Стоп» в уведомлении */
+export function onRestStopPressed(cb: () => void) {
+  try {
+    return M?.addListener('onStop', cb) ?? null;
+  } catch {
+    return null;
+  }
 }

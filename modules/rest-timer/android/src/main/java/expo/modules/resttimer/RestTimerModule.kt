@@ -10,6 +10,14 @@ class RestTimerModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("RestTimer")
+    Events("onStop")
+
+    OnCreate {
+      RestTimer.onStop = { sendEvent("onStop", mapOf<String, Any>()) }
+    }
+    OnDestroy {
+      RestTimer.onStop = null
+    }
 
     // До endsAt: отсчёт вниз с title/body. С endsAt: звонок (будильник) и счёт «+» с endTitle/endBody.
     Function("show") { endsAt: Double, title: String, body: String, endTitle: String, endBody: String, endColor: String ->

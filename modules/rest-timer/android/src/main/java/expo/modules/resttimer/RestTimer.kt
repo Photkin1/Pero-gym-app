@@ -10,6 +10,8 @@ import android.graphics.Color
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -47,8 +49,25 @@ object RestTimer {
     }
   }
 
+  /** Слушатель кнопки «Стоп» в уведомлении (ставит модуль, чтобы сообщить приложению) */
+  @Volatile var onStop: (() -> Unit)? = null
+  private val main = Handler(Looper.getMainLooper())
+  private var backup: Runnable? = null
+  private var player: MediaPlayer? = null
+
+  fun stopFromNotification(ctx: Context) {
+    Log.i(TAG, "stop pressed")
+    hide(ctx)
+    onStop?.invoke()
+  }
+
   fun hide(ctx: Context) {
     cancelAlarm(ctx)
+    try {
+      player?.stop()
+      player?.release()
+    } catch (_: Exception) {}
+    player = null
     ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     nm(ctx).cancel(ID)
     Log.i(TAG, "hide")
@@ -59,6 +78,9 @@ object RestTimer {
     val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val endsAt = p.getLong("endsAt", 0L)
     if (endsAt == 0L) return done()
+    // Срабатывает и системный будильник, и запасной таймер в процессе: звоним один раз
+    if (p.getLong("firedFor", 0L) == endsAt) return done()
+    p.edit().putLong("firedFor", endsAt).apply()
     Log.i(TAG, "alarm fired, late by ${System.currentTimeMillis() - endsAt} ms")
     post(ctx, endsAt, p.getString("endTitle", "Отдых закончился")!!, p.getString("endBody", "")!!, true)
     vibrate(ctx)
@@ -110,10 +132,16 @@ object RestTimer {
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .setPriority(NotificationCompat.PRIORITY_LOW)
       .apply { if (pi != null) setContentIntent(pi) }
+      .addAction(0, "Стоп", stopIntent(ctx))
       .build()
     nm(ctx).notify(ID, n)
     Log.i(TAG, "notify overtime=$overtime in=${endsAt - System.currentTimeMillis()}ms title=$title")
   }
+
+  private fun stopIntent(ctx: Context) = PendingIntent.getBroadcast(
+    ctx, ID + 1, Intent(ctx, RestEndReceiver::class.java).setAction(RestEndReceiver.STOP),
+    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+  )
 
   private fun alarmIntent(ctx: Context) = PendingIntent.getBroadcast(
     ctx, ID, Intent(ctx, RestEndReceiver::class.java),
@@ -124,12 +152,22 @@ object RestTimer {
     val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     val pi = alarmIntent(ctx)
     val exact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
-    if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endsAt, pi)
-    else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endsAt, pi)
+    if (exact) {
+      // Будильник уровня «Часов»: его не откладывают ни Doze, ни экономия батареи прошивок (ColorOS, MIUI)
+      val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+      val show = launch?.let { PendingIntent.getActivity(ctx, ID + 2, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }
+      am.setAlarmClock(AlarmManager.AlarmClockInfo(endsAt, show), pi)
+    } else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endsAt, pi)
+    // Запасной путь: пока процесс жив, обычный таймер в нём срабатывает точно в срок
+    backup?.let { main.removeCallbacks(it) }
+    val app = ctx.applicationContext
+    backup = Runnable { onEnd(app) {} }.also { main.postDelayed(it, maxOf(0L, endsAt - System.currentTimeMillis())) }
     Log.i(TAG, "alarm scheduled exact=$exact in=${endsAt - System.currentTimeMillis()}ms")
   }
 
   private fun cancelAlarm(ctx: Context) {
+    backup?.let { main.removeCallbacks(it) }
+    backup = null
     (ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(alarmIntent(ctx))
   }
 
@@ -154,9 +192,12 @@ object RestTimer {
         Log.w(TAG, "chime: MediaPlayer.create returned null")
         return done()
       }
+      player?.release()
+      player = mp
       mp.setOnCompletionListener {
         Log.i(TAG, "chime done")
         it.release()
+        if (player === it) player = null
         done()
       }
       mp.start()

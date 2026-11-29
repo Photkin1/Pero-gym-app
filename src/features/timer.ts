@@ -6,7 +6,7 @@ import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Haptics from 'expo-haptics';
 import { updateSet } from '../db/repo';
-import { hideRestNotification, restTimerAvailable, showRestNotification } from '../../modules/rest-timer';
+import { hideRestNotification, onRestStopPressed, restTimerAvailable, showRestNotification } from '../../modules/rest-timer';
 
 export type RestState = {
   /** Подход, после которого отдыхаем: в него запишем фактическое время отдыха */
@@ -21,6 +21,10 @@ export type RestState = {
 let state: RestState = null;
 // Если приложение закрыли посреди отдыха, уведомление таймера могло остаться: убираем при запуске
 hideRestNotification();
+// «Стоп» в уведомлении останавливает отдых и в приложении
+onRestStopPressed(() => {
+  stopRest();
+});
 const listeners = new Set<() => void>();
 let ver = 0;
 const emit = () => {
