@@ -49,6 +49,14 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
           script: ./scripts/timer-test.sh
+      # Скриншоты уменьшенными JPEG прямо в лог (base64): их можно достать и без доступа к артефактам
+      - name: Screenshots to log
+        if: always()
+        run: |
+          for f in shots/*.png; do
+            convert "$f" -resize 540x -quality 70 /tmp/s.jpg
+            echo "IMG $(basename "$f" .png) $(base64 -w0 /tmp/s.jpg)"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
