@@ -72,7 +72,6 @@ check "A: звук закончился" "grep -q 'chime done' shots/log-A.txt"
 check "A: шторка переключилась на «+»" "grep -q 'notify overtime=true' shots/log-A.txt"
 check "A: звук шёл как будильник" "grep -qi 'USAGE_ALARM' shots/A-audio-during-chime.txt"
 check "A: уведомление висит после конца" "grep -q 'id=4207' shots/A-notification-overtime.txt"
-check "A: в уведомлении есть кнопка «Стоп»" "grep -q 'Стоп' shots/A-notification-overtime.txt"
 link "stop=1"; sleep 2
 
 # ── B. Отдых 10 с, на 3-й секунде «+15» → звонок на 25-й ──
@@ -132,10 +131,9 @@ adb shell input keyevent KEYCODE_HOME
 sleep 1
 adb shell cmd statusbar expand-notifications
 sleep 2
-tap_rel 275 418; sleep 1
-adb exec-out screencap -p > shots/E1x-shade-expanded.png
 adb exec-out screencap -p > shots/E1-shade-with-stop.png
-tap_rel 84 561   # «Стоп» в развёрнутом уведомлении (координаты под этот эмулятор)
+tap_rel 232 418   # «Стоп» в свёрнутом уведомлении (координаты под этот эмулятор)
+sleep 1; adb exec-out screencap -p > shots/E1y-after-tap.png
 sleep 2
 adb shell cmd statusbar collapse
 until_t "$T0" 23

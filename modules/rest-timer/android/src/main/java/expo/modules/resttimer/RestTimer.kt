@@ -98,6 +98,9 @@ object RestTimer {
     if (overtime) v.setTextColor(R.id.rt_time, overColor(ctx))
     v.setTextViewText(R.id.rt_title, title)
     v.setTextViewText(R.id.rt_body, body)
+    // Кнопка прямо в уведомлении: realme/ColorOS не показывают обычные кнопки действий
+    // у свёрнутого уведомления, а наше обычно свёрнуто.
+    v.setOnClickPendingIntent(R.id.rt_stop, stopIntent(ctx))
     return v
   }
 
@@ -132,7 +135,6 @@ object RestTimer {
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .setPriority(NotificationCompat.PRIORITY_LOW)
       .apply { if (pi != null) setContentIntent(pi) }
-      .addAction(0, "Стоп", stopIntent(ctx))
       .build()
     nm(ctx).notify(ID, n)
     Log.i(TAG, "notify overtime=$overtime in=${endsAt - System.currentTimeMillis()}ms title=$title")

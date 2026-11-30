@@ -33,4 +33,17 @@
         android:singleLine="true"
         android:ellipsize="end" />
   </LinearLayout>
+  <TextView
+      android:id="@+id/rt_stop"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:minHeight="40dp"
+      android:gravity="center"
+      android:paddingStart="14dp"
+      android:paddingEnd="14dp"
+      android:layout_marginStart="8dp"
+      android:background="@drawable/rest_timer_stop_bg"
+      android:text="Стоп"
+      android:textAppearance="@style/TextAppearance.Compat.Notification.Title"
+      android:textSize="15sp" />
 </LinearLayout>
