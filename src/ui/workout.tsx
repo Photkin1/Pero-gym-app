@@ -79,29 +79,34 @@ export function NumberSheet({ open, field, value, onDone, onClose, steps, quick,
   steps: number[]; quick: { label: string; value: number }[]; title: string; unit: string;
 }) {
   const t = useTheme();
+  // Поле ввода не «управляемое»: JS не перезаписывает текст на каждый символ.
+  // С управляемым полем первая цифра часто терялась: пока JS был занят открытием
+  // клавиатуры, он присылал старое значение поверх только что напечатанного.
+  // Текст меняем сами только по кнопкам ±/быстрым значениям, пересоздавая поле (gen).
   const [v, setV] = useState<number | null>(value);
-  const [text, setText] = useState(value != null ? num(value, 2) : '');
+  const [init, setInit] = useState(value != null ? num(value, 2) : '');
+  const [gen, setGen] = useState(0);
   useEffect(() => {
     if (open) {
       setV(value);
-      setText(value != null ? num(value, 2) : '');
+      setInit(value != null ? num(value, 2) : '');
+      setGen((g) => g + 1);
     }
   }, [open, value]);
   const set = (n: number | null) => {
     const c = n == null ? null : Math.max(0, Math.round(n * 100) / 100);
     setV(c);
-    setText(c != null ? num(c, 2) : '');
+    setInit(c != null ? num(c, 2) : '');
+    setGen((g) => g + 1);
   };
   return (
     <Sheet open={open} onClose={onClose} title={title}>
       <View style={{ alignItems: 'center', paddingVertical: 6 }}>
         <Row gap={6} style={{ alignItems: 'baseline' }}>
           <TextInput
-            value={text}
-            onChangeText={(s) => {
-              setText(s);
-              setV(parseNum(s));
-            }}
+            key={gen}
+            defaultValue={init}
+            onChangeText={(s) => setV(parseNum(s))}
             keyboardType="decimal-pad"
             selectTextOnFocus
             placeholder="—"

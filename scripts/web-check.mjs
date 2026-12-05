@@ -77,8 +77,14 @@ try {
   const range = await p.evaluate(() => [...document.querySelectorAll('div')].find((d) => /^\d+–\d+$/.test(d.innerText.trim()) && d.children.length <= 1)?.innerText.trim());
   await measure('Открыть шторку повторов', () => clickText(range, 0));
   expect(await waitText('Готово'), 'шторка повторов открылась');
+  // Быстрый ввод сразу после открытия: первая цифра не должна теряться
+  await p.click('input');
+  await p.keyboard.press('Backspace');
+  await p.keyboard.type('17', { delay: 0 });
+  expect((await p.$eval('input', (e) => e.value)) === '17', 'в поле напечаталось 17 целиком');
   await measure('Готово в шторке', () => clickText('Готово'));
   expect(!(await text()).includes('Готово'), 'шторка закрылась');
+  expect(await p.evaluate(() => [...document.querySelectorAll('div')].some((d) => d.innerText.trim() === '17')), 'введённые 17 повторов видны в подходе');
   await measure('Отметить подход', () => clickToggle(0));
   expect(await waitText('Начать отдых'), 'после подхода предлагается отдых');
   await measure('Отметить второй подход', () => clickToggle(1));
