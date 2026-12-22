@@ -24,6 +24,11 @@ class RestTimerModule : Module() {
       RestTimer.show(ctx, endsAt.toLong(), title, body, endTitle, endBody, endColor)
     }
 
+    // Идёт ли таймер: 0, если его остановили (в том числе из уведомления, пока приложение было закрыто)
+    Function("endsAt") {
+      RestTimer.endsAt(ctx).toDouble()
+    }
+
     Function("hide") {
       RestTimer.hide(ctx)
     }

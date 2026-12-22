@@ -1,19 +1,21 @@
-import { useMemo, useState } from 'react';
-import { Text, View } from 'react-native';
+import { useEffect, useMemo, useReducer, useState } from 'react';
+import { AppState, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useTheme } from '../../theme';
 import { useLive } from '../../db/hooks';
-import { getActiveProgram, getOpenSession, listSessions, listSets, lastFinishedSession, lastPlannedSession } from '../../db/repo';
-import { beginEmptyWorkout, beginWorkout, defsFor } from '../../features/session';
+import { getActiveProgram, getOpenSession, listSessions, listSets, getSetting, lastFinishedSession, lastPlannedSession, programLog, setSetting } from '../../db/repo';
+import { beginEmptyWorkout, beginWorkout, defsFor, sidesFor, variantFor } from '../../features/session';
 import { nextWorkout, phaseFor, programWeek, WEEKDAY_RU, weekdayOf } from '../../core/training';
 import { WEEKDAYS, type Workout } from '../../core/program';
 import { clock, parseDuration, plural, rangeLabel } from '../../core/units';
-import { Btn, Card, Chip, IconBtn, Press, Row, Screen, SectionTitle, Txt, Empty, thud } from '../../ui/kit';
+import { Btn, Card, Chip, IconBtn, Press, Row, Screen, SectionTitle, Txt, Empty, thud, toast } from '../../ui/kit';
 import { Icon } from '../../ui/Icon';
 import { ExerciseArt } from '../../ui/ExerciseArt';
 import { dayKey } from '../../ui/charts';
 import { StreakCard } from '../../ui/StreakCard';
+import { shareBackup } from '../../features/files';
+import { effectiveEnd } from '../../core/flow';
 import { computeStreak } from '../../core/streak';
 import { weeklyGoal } from '../../features/achievements';
 import { installUpdate, useUpdate } from '../../features/update';
@@ -25,6 +27,7 @@ function estimateMin(w: Workout) {
   return Math.round(w.exercises.reduce((s, x) => s + x.sets * (40 + parseDuration(x.rest)), 0) / 60 / 5) * 5;
 }
 
+const MISSED = { mon: 'понедельник', tue: 'вторник', wed: 'среду', thu: 'четверг', fri: 'пятницу', sat: 'субботу', sun: 'воскресенье' };
 const FREE = '__free';
 
 export default function Today() {
@@ -37,13 +40,26 @@ export default function Today() {
   const lastPlanned = useLive(() => lastPlannedSession());
   const openRows = useLive(() => (open ? listSets(open.id) : []), [open?.id]);
   const defs = useMemo(() => defsFor(program), [program]);
+  const lastOpenSet = openRows.reduce((m, r) => Math.max(m, r.completedAt ?? 0), 0);
+  const openForgotten = !!open && Date.now() - effectiveEnd(open.startedAt, lastOpenSet || null) > 60000;
   const [picked, setPicked] = useState<string | null>(null);
   const update = useUpdate();
+
+  // Приложение могло пролежать свёрнутым до следующего дня: вернулись — пересчитываем «сегодня»
+  const [, refresh] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && refresh());
+    return () => sub.remove();
+  }, []);
 
   const now = new Date();
   const todayKey = dayKey(Date.now());
   const doneToday = sessions.some((s) => dayKey(s.startedAt) === todayKey && s.programId === program?.id && s.workoutId !== 'free');
-  const nxt = program ? nextWorkout(program.program, lastPlanned?.workoutId ?? null, doneToday) : null;
+  const monday = new Date(now);
+  monday.setHours(0, 0, 0, 0);
+  monday.setDate(monday.getDate() - ((now.getDay() + 6) % 7));
+  const log = useLive(() => (program ? programLog(program.id, monday.getTime()) : { weekDone: [], recent: [] }), [program?.id, monday.getTime()]);
+  const nxt = program ? nextWorkout(program.program, lastPlanned?.workoutId ?? null, doneToday, now, { ...log, startedAt: program.startedAt }) : null;
   const wid = picked ?? nxt?.workoutId ?? program?.program.workouts[0]?.id;
   const free = picked === FREE;
   const workout = program?.program.workouts.find((w) => w.id === wid);
@@ -51,9 +67,6 @@ export default function Today() {
   const phase = program ? phaseFor(program.program, week) : null;
 
   // Неделя: что запланировано и что сделано
-  const monday = new Date(now);
-  monday.setHours(0, 0, 0, 0);
-  monday.setDate(monday.getDate() - ((now.getDay() + 6) % 7));
   const weekDone = new Set(sessions.filter((s) => s.startedAt >= monday.getTime()).map((s) => dayKey(s.startedAt)));
   const thisWeekCount = sessions.filter((s) => s.startedAt >= monday.getTime()).length;
   const plannedCount = program?.program.schedule.type === 'weekly' ? Object.keys(program.program.schedule.days).length : null;
@@ -62,7 +75,20 @@ export default function Today() {
   const tired = sessions.slice(0, 3);
   const needDeload = tired.length === 3 && tired.every((s) => (s.fatigue ?? 0) >= 4);
 
+  // Варианты, которые подставятся при старте: те же, что в прошлый раз в этой тренировке
+  const variants = useLive(() => {
+    if (!program || !workout) return [];
+    const slot = { programId: program.id, workoutId: workout.id };
+    return workout.exercises.map((x) => ({ v: variantFor(defs.get(x.exercise), x, slot), each: sidesFor(defs.get(x.exercise), x, slot) === 'each' }));
+  }, [program, workout?.id, defs]);
+
+  // Данные живут только на телефоне: напоминаем о копии раз в две недели
+  const backupAt = useLive(() => Math.max(getSetting('backup.lastAt', 0), getSetting('backup.snoozedAt', 0) - 7 * 86400000));
+  const needBackup = !open && sessions.length >= 3 && Date.now() - backupAt > 14 * 86400000;
+
   const start = () => {
+    // Выбор вручную действует на одну тренировку
+    setPicked(null);
     if (free) {
       thud();
       router.push(`/workout/${beginEmptyWorkout()}`);
@@ -74,7 +100,7 @@ export default function Today() {
     router.push(`/workout/${id}`);
   };
 
-  const whenLabel = free ? 'Без плана' : picked ? 'Выбрана вручную' : nxt?.when === 'today' ? 'Сегодня' : nxt?.when === 'next' ? 'Следующая' : nxt ? `${DAYS_FULL[(WEEKDAYS.indexOf(nxt.when as never) + 1) % 7]}` : '';
+  const whenLabel = free ? 'Без плана' : picked ? 'Выбрана вручную' : nxt?.when === 'missed' ? `Пропущена в этот ${MISSED[nxt.day!]}` : nxt?.when === 'today' || nxt?.when === weekdayOf(now) ? 'Сегодня' : nxt?.when === 'next' ? 'Следующая' : nxt ? `${DAYS_FULL[(WEEKDAYS.indexOf(nxt.when as never) + 1) % 7]}` : '';
 
   return (
     <Screen
@@ -103,7 +129,7 @@ export default function Today() {
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={{ fontFamily: t.f.display, fontSize: 18, color: t.c.onAccent }}>{open.workoutName}</Text>
                 <Text style={{ fontFamily: t.f.medium, fontSize: 13.5, color: t.c.onAccent, opacity: 0.85 }}>
-                  Идёт {clock((Date.now() - open.startedAt) / 1000)} · {openRows.filter((r) => r.completedAt && r.kind === 'work').length} из {openRows.filter((r) => r.kind === 'work').length} подходов
+                  {openForgotten ? 'Осталась незавершённой' : `Идёт ${clock((Date.now() - open.startedAt) / 1000)}`} · {openRows.filter((r) => r.completedAt && r.kind === 'work').length} из {openRows.filter((r) => r.kind === 'work').length} подходов
                 </Text>
               </View>
               <View style={{ backgroundColor: 'rgba(0,0,0,0.15)', borderRadius: 999, padding: 10 }}>
@@ -154,13 +180,14 @@ export default function Today() {
             <View style={{ gap: 10 }}>
               {workout.exercises.map((x, i) => {
                 const d = defs.get(x.exercise);
-                const v = d?.variants?.find((vv) => vv.id === x.variant);
+                const m = variants[i];
+                const v = d?.variants?.find((vv) => vv.id === m?.v);
                 return (
                   <Row key={`${x.exercise}${i}`} gap={12}>
-                    <ExerciseArt def={d} variantId={x.variant ?? null} size={38} />
+                    <ExerciseArt def={d} variantId={m?.v ?? null} size={38} />
                     <View style={{ flex: 1 }}>
                       <Txt v="medium" numberOfLines={1}>{d?.name ?? x.exercise}</Txt>
-                      <Txt v="small" numberOfLines={1}>{v ? `${v.name} · ` : ''}{x.sets} × {rangeLabel(x.reps)}{x.group ? ` · суперсет ${x.group}` : ''}</Txt>
+                      <Txt v="small" numberOfLines={1}>{v ? `${v.name} · ` : ''}{x.sets} × {rangeLabel(x.reps)}{m?.each ? ' · по одной' : ''}{x.group ? ` · суперсет ${x.group}` : ''}</Txt>
                     </View>
                   </Row>
                 );
@@ -187,6 +214,22 @@ export default function Today() {
         <Animated.View entering={FadeInDown.delay(80).duration(400)}>
           <StreakCard s={computeStreak(sessions.map((x) => x.startedAt), weeklyGoal(program.program))} onPress={() => router.push('/achievements')} />
         </Animated.View>
+      )}
+
+      {needBackup && (
+        <Card style={{ gap: 12 }}>
+          <Row gap={12}>
+            <Icon name="share" size={22} color={t.c.warm} />
+            <View style={{ flex: 1 }}>
+              <Txt v="medium">Пора сохранить копию</Txt>
+              <Txt v="small">Тренировки хранятся только здесь. Отправь файл себе в Telegram или на Google Диск.</Txt>
+            </View>
+          </Row>
+          <Row gap={8}>
+            <Btn small title="Сохранить бэкап" onPress={() => shareBackup().catch((e) => toast((e as Error).message, 'info'))} style={{ flex: 1 }} />
+            <Btn small kind="secondary" title="Через неделю" onPress={() => setSetting('backup.snoozedAt', Date.now())} style={{ flex: 1 }} />
+          </Row>
+        </Card>
       )}
 
       {needDeload && (

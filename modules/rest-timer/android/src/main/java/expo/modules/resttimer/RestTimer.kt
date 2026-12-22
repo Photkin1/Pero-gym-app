@@ -61,6 +61,8 @@ object RestTimer {
     onStop?.invoke()
   }
 
+  fun endsAt(ctx: Context): Long = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("endsAt", 0L)
+
   fun hide(ctx: Context) {
     cancelAlarm(ctx)
     try {

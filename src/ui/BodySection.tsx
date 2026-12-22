@@ -111,6 +111,7 @@ export function BodySection({ body }: { body: BodyMetric[] }) {
 export const HOWTO: Record<'weight' | Measure, string> = {
   weight: 'Взвешивайся утром, после туалета и до еды, в одной и той же одежде или без неё.',
   waist: 'Талию меряй по пупку, на спокойном выдохе, не втягивая живот.',
+  shoulders: 'Плечи — по самым широким точкам дельт, руки опущены, лента горизонтально.',
   chest: 'Грудь — по самой широкой части, под мышками, руки опущены.',
   arm: 'Бицепс — в самой толстой точке, рука согнута и напряжена.',
   hips: 'Ягодицы — по самой выступающей точке, ноги вместе.',
@@ -123,7 +124,8 @@ function MeasureTile({ m, pts, onPress }: { m: Measure; pts: Point[]; onPress: (
   const first = pts[0];
   const d = last && pts.length > 1 ? last.y - first.y : null;
   // Талия растёт — это скорее плохо, остальное растёт — хорошо
-  const color = d == null || Math.abs(d) < 0.05 ? t.c.muted : (d > 0) !== (m === 'waist') ? t.c.good : t.c.bad;
+  // Меньше полсантиметра — погрешность ленты, не хорошо и не плохо
+  const color = d == null || Math.abs(d) < 0.5 ? t.c.muted : (d > 0) !== (m === 'waist') ? t.c.good : t.c.bad;
   return (
     <Press onPress={onPress} style={{ width: '48%', flexGrow: 1 }}>
       <View style={{ backgroundColor: t.c.card, borderRadius: t.r.md, padding: 12, borderWidth: t.border, borderColor: t.c.line, gap: 2 }}>
@@ -187,11 +189,13 @@ function MeasureSheet({ open, onClose, body }: { open: boolean; onClose: () => v
     return null;
   };
   const [draft, setDraft] = useState<Draft | null>(null);
-  // Черновик заполняется прошлыми значениями при каждом открытии
+  // Прошлые значения видны серым и не сохраняются: иначе старая талия записывалась бы как сегодняшняя.
+  // Заполнены только поля, которые уже ввели сегодня.
+  const todayRow = body.find((b) => b.date === dayKey(Date.now()));
   if (open && !draft) {
     const d = {} as Draft;
     for (const f of FIELDS) {
-      const v = lastOf(f.k);
+      const v = todayRow?.[f.k];
       d[f.k] = v == null ? '' : num(v);
     }
     setDraft(d);
@@ -212,7 +216,7 @@ function MeasureSheet({ open, onClose, body }: { open: boolean; onClose: () => v
   const today = new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
   return (
     <Sheet open={open} onClose={onClose} title="Новый замер">
-      <Txt v="small">{today} · лучше утром, до еды. Пустые поля не сохранятся.</Txt>
+      <Txt v="small">{today} · лучше утром, до еды. Серым показан прошлый замер, он не сохранится.</Txt>
       {draft &&
         FIELDS.map((f) => (
           <Stepper
@@ -220,6 +224,7 @@ function MeasureSheet({ open, onClose, body }: { open: boolean; onClose: () => v
             label={f.label}
             unit={f.unit}
             value={draft[f.k]}
+            last={lastOf(f.k)}
             onChange={(v) => setDraft({ ...draft, [f.k]: v })}
             step={f.step}
             bold={f.k === 'weight'}
@@ -231,11 +236,12 @@ function MeasureSheet({ open, onClose, body }: { open: boolean; onClose: () => v
   );
 }
 
-export function Stepper({ label, unit, value, onChange, step, bold, hint }: { label: string; unit: string; value: string; onChange: (v: string) => void; step: number; bold?: boolean; hint?: string }) {
+export function Stepper({ label, unit, value, onChange, step, bold, hint, last }: { label: string; unit: string; value: string; onChange: (v: string) => void; step: number; bold?: boolean; hint?: string; last?: number | null }) {
   const t = useTheme();
   const [info, setInfo] = useState(false);
   const bump = (dir: number) => {
-    const v = parseNum(value);
+    // Пустое поле: кнопки отсчитывают от прошлого замера
+    const v = parseNum(value) ?? last;
     if (v == null) return;
     onChange(num(Math.round((v + dir * step) * 10) / 10));
   };
@@ -265,7 +271,7 @@ export function Stepper({ label, unit, value, onChange, step, bold, hint }: { la
         keyboardType="decimal-pad"
         returnKeyType="done"
         blurOnSubmit
-        placeholder="—"
+        placeholder={last != null ? num(last) : '—'}
         placeholderTextColor={t.c.faint}
         selectionColor={t.c.accent}
         style={{ width: 70, textAlign: 'center', fontFamily: t.f.num, fontSize: 18, color: t.c.ink, backgroundColor: t.c.input, borderRadius: t.r.md, paddingVertical: 8 }}

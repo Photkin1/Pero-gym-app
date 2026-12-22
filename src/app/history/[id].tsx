@@ -27,9 +27,10 @@ export default function SessionDetail() {
   const [del, setDel] = useState(false);
 
   const groups = useMemo(() => {
-    const m = new Map<number, typeof rows>();
-    for (const r of rows) if (r.completedAt) m.set(r.position, [...(m.get(r.position) ?? []), r]);
-    return [...m.entries()].sort((a, b) => a[0] - b[0]).map(([, rs]) => rs);
+    // Вариант могли сменить посреди упражнения: тогда это две карточки
+    const m = new Map<string, typeof rows>();
+    for (const r of rows) if (r.completedAt) m.set(`${r.position}|${r.variantId}`, [...(m.get(`${r.position}|${r.variantId}`) ?? []), r]);
+    return [...m.values()].sort((a, b) => a[0].position - b[0].position);
   }, [rows]);
 
   // Рекорды: лучший расчётный максимум в этой тренировке выше всех прошлых
@@ -40,7 +41,7 @@ export default function SessionDetail() {
       const work = rs.filter((r) => r.kind === 'work' && r.weight && r.reps);
       if (!work.length) continue;
       const best = work.reduce((b, r) => (e1rm(r.weight!, r.reps!, r.rir ?? 0) > e1rm(b.weight!, b.reps!, b.rir ?? 0) ? r : b));
-      const before = setsForExercise(best.exerciseId).filter((x) => x.startedAt < s.startedAt && x.kind === 'work' && x.weight && x.reps && x.variantId === best.variantId);
+      const before = setsForExercise(best.exerciseId).filter((x) => x.startedAt < s.startedAt && x.kind === 'work' && x.weight && x.reps && x.variantId === best.variantId && (x.side === 'both') === (best.side === 'both'));
       if (!before.length) continue;
       const prev = Math.max(...before.map((x) => e1rm(x.weight!, x.reps!, x.rir ?? 0)));
       const cur = e1rm(best.weight!, best.reps!, best.rir ?? 0);

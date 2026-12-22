@@ -5,8 +5,8 @@ import { useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Haptics from 'expo-haptics';
-import { updateSet } from '../db/repo';
-import { hideRestNotification, onRestStopPressed, restTimerAvailable, showRestNotification } from '../../modules/rest-timer';
+import { getSetting, setSetting, updateSet } from '../db/repo';
+import { hideRestNotification, nativeRestEndsAt, onRestStopPressed, restTimerAvailable, showRestNotification } from '../../modules/rest-timer';
 
 export type RestState = {
   /** Подход, после которого отдыхаем: в него запишем фактическое время отдыха */
@@ -19,8 +19,33 @@ export type RestState = {
 } | null;
 
 let state: RestState = null;
-// Если приложение закрыли посреди отдыха, уведомление таймера могло остаться: убираем при запуске
-hideRestNotification();
+const SAVED = 'rest';
+// Таймер лежит и в базе: Android может закрыть приложение посреди отдыха
+function save(s: RestState) {
+  // Проверка сигнала и автотест (setId < 1) не настоящий отдых
+  if (s && s.setId < 1) return;
+  if (!s && !getSetting(SAVED, null)) return;
+  setSetting(SAVED, s && { ...s, notificationId: s.notificationId });
+}
+const KEEP_MS = 15 * 60000;
+/** При запуске, когда база готова: продолжаем отдых, если приложение закрыли посреди него */
+export function restoreRest() {
+  if (state) return;
+  const s = getSetting<RestState>(SAVED, null);
+  // На Android проверяем, что таймер не остановили кнопкой «Стоп» в уведомлении, пока приложение было закрыто
+  const native0 = nativeRestEndsAt();
+  const alive = s && Date.now() < s.endsAt + KEEP_MS && Date.now() >= s.startedAt && (native0 == null || native0 === s.endsAt);
+  if (!s || !alive) {
+    hideRestNotification();
+    save(null);
+    return;
+  }
+  state = s;
+  buzzed = Date.now() >= s.endsAt;
+  ensureTick();
+  emit();
+  native(s);
+}
 // «Стоп» в уведомлении останавливает отдых и в приложении
 onRestStopPressed(() => {
   stopRest();
@@ -122,12 +147,13 @@ export async function startRest(setId: number, plannedS: number, label: string) 
   const now = Date.now();
   state = { setId, label, plannedS, startedAt: now, endsAt: now + plannedS * 1000, notificationId: null };
   buzzed = false;
+  save(state);
   ensureTick();
   emit();
   const id = await schedule(state.endsAt, label);
   // После schedule: там же спрашивается разрешение на уведомления
   if (state && state.setId === setId) native(state);
-  if (state && state.setId === setId) state = { ...state, notificationId: id };
+  if (state && state.setId === setId) save((state = { ...state, notificationId: id }));
 }
 
 export async function addRest(deltaS: number) {
@@ -136,10 +162,11 @@ export async function addRest(deltaS: number) {
   await cancel(state.notificationId);
   buzzed = Date.now() >= endsAt;
   state = { ...state, endsAt, plannedS: Math.round((endsAt - state.startedAt) / 1000), notificationId: null };
+  save(state);
   emit();
   native(state);
   const id = await schedule(endsAt, state.label);
-  if (state) state = { ...state, notificationId: id };
+  if (state) save((state = { ...state, notificationId: id }));
 }
 
 /** Останавливает таймер и записывает фактический отдых в подход */
@@ -147,15 +174,16 @@ export async function stopRest() {
   if (!state) return;
   const s = state;
   state = null;
+  if (tick) {
+    clearInterval(tick);
+    tick = null;
+  }
+  save(null);
   emit();
   hideRestNotification();
   await cancel(s.notificationId);
   const actual = Math.round((Date.now() - s.startedAt) / 1000);
   updateSet(s.setId, { restActualS: actual, restPlannedS: s.plannedS });
-  if (tick) {
-    clearInterval(tick);
-    tick = null;
-  }
 }
 
 // Веб: уведомлений нет, поэтому звеним сами ~5 секунд, пока вкладка открыта

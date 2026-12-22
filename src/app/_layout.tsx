@@ -8,13 +8,14 @@ import * as Font from 'expo-font';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { migrate, prepareDb } from '../db/db';
-import { patchBundledPrograms, patchUpperB, seedIfEmpty } from '../db/repo';
-import { ThemeProvider, useTheme } from '../theme';
-import { FONTS, LOGO_FONTS, THEME_FONTS, type ThemeChoice } from '../theme/themes';
-import { getSetting } from '../db/repo';
+import { patchBundledPrograms, patchForgottenFinish, patchUpperB, seedIfEmpty } from '../db/repo';
+import { restoreRest } from '../features/timer';
+import { isSnowSeason } from '../core/season';
+import { ThemeProvider, currentTheme, useTheme } from '../theme';
+import { FONTS, LOGO_FONTS, THEME_FONTS } from '../theme/themes';
 import { ToastHost } from '../ui/kit';
 import { AchievementHost } from '../ui/AchievementHost';
-import { Intro, isNewYearSeason } from '../ui/Intro';
+import { Intro } from '../ui/Intro';
 import { Snow } from '../ui/Snow';
 import { ProfileSetup, profileDone } from '../ui/ProfileSetup';
 
@@ -28,10 +29,10 @@ const dbPromise = prepareDb()
     seedIfEmpty();
     patchBundledPrograms();
     patchUpperB();
+    patchForgottenFinish();
+    restoreRest();
     // До первого кадра — только шрифты выбранной темы и логотипа, остальные темы догружаем потом
-    const choice = getSetting<ThemeChoice>('theme', 'system');
-    const id = choice === 'system' ? (Appearance.getColorScheme() === 'light' ? 'chalk' : 'graphite') : choice;
-    await Font.loadAsync({ ...(THEME_FONTS[id] ?? THEME_FONTS.graphite), ...LOGO_FONTS }).catch(() => {});
+    await Font.loadAsync({ ...THEME_FONTS[currentTheme(Appearance.getColorScheme())], ...LOGO_FONTS }).catch(() => {});
     dbReady = true;
     setTimeout(() => Font.loadAsync(FONTS).catch(() => {}), 1500);
   })
@@ -53,7 +54,7 @@ function Shell() {
         <Stack.Screen name="workout/[id]" options={{ animation: 'slide_from_bottom', gestureEnabled: false }} />
         <Stack.Screen name="library" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
       </Stack>
-      {t.dark && isNewYearSeason() && <Snow />}
+      {isSnowSeason() && <Snow />}
       <ToastHost />
       <AchievementHost />
     </View>
