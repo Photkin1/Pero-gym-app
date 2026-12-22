@@ -169,9 +169,10 @@ link "s=6"
 sleep 3
 adb shell input keyevent KEYCODE_HOME
 until_t "$T0" 8
-tap_rel 270 60   # «Стоп» во всплывшем уведомлении (координаты под этот эмулятор)
+tap_rel 216 72   # «Стоп» во всплывшем уведомлении (координаты под этот эмулятор)
 sleep 1.5
 adb exec-out screencap -p > shots/F3-after-stop.png
+until_t "$T0" 14   # звонок сам закончился бы на 11-й секунде
 logs F
 adb shell dumpsys notification --noredact > shots/F-notification-after-stop.txt
 check "F: «Стоп» во всплывшем уведомлении дошёл" "grep -q 'stop pressed' shots/log-F.txt"
