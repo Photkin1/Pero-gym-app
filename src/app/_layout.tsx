@@ -8,7 +8,7 @@ import * as Font from 'expo-font';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { migrate, prepareDb } from '../db/db';
-import { patchBundledPrograms, seedIfEmpty } from '../db/repo';
+import { patchBundledPrograms, patchUpperB, seedIfEmpty } from '../db/repo';
 import { ThemeProvider, useTheme } from '../theme';
 import { FONTS, LOGO_FONTS, THEME_FONTS, type ThemeChoice } from '../theme/themes';
 import { getSetting } from '../db/repo';
@@ -27,6 +27,7 @@ const dbPromise = prepareDb()
     migrate();
     seedIfEmpty();
     patchBundledPrograms();
+    patchUpperB();
     // До первого кадра — только шрифты выбранной темы и логотипа, остальные темы догружаем потом
     const choice = getSetting<ThemeChoice>('theme', 'system');
     const id = choice === 'system' ? (Appearance.getColorScheme() === 'light' ? 'chalk' : 'graphite') : choice;
