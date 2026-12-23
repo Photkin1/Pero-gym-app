@@ -6,7 +6,7 @@ import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import * as XLSX from 'xlsx';
-import { dumpAll, getActiveProgram, listBody, listSessions, restoreAll, setsBetween, type Backup } from '../db/repo';
+import { dumpAll, getActiveProgram, listBody, listSessions, restoreAll, setSetting, setsBetween, type Backup } from '../db/repo';
 import { defsFor } from './session';
 import { e1rm, MUSCLE_RU, setsPerMuscle } from '../core/training';
 import { serializeProgram, type Program } from '../core/program';
@@ -14,7 +14,8 @@ import docs from '../data/docs.json';
 
 const stamp = () => new Date().toISOString().slice(0, 10);
 
-async function share(name: string, content: string | Uint8Array, mimeType: string) {
+/** false — поделиться отменили (Android об отмене не сообщает) */
+async function share(name: string, content: string | Uint8Array, mimeType: string): Promise<boolean> {
   if (Platform.OS === 'web') return shareWeb(name, content, mimeType);
   const f = new File(Paths.cache, name);
   if (f.exists) f.delete();
@@ -22,19 +23,20 @@ async function share(name: string, content: string | Uint8Array, mimeType: strin
   await f.write(content);
   if (!(await Sharing.isAvailableAsync())) throw new Error('На этом устройстве нельзя поделиться файлом');
   await Sharing.shareAsync(f.uri, { mimeType, dialogTitle: name });
+  return true;
 }
 
 // В браузере нет файловой системы Expo: отдаём файл через системное меню «Поделиться», а если его нет — скачиванием
-async function shareWeb(name: string, content: string | Uint8Array, mimeType: string) {
+async function shareWeb(name: string, content: string | Uint8Array, mimeType: string): Promise<boolean> {
   const blob = new Blob([content as BlobPart], { type: mimeType });
   const file = new globalThis.File([blob], name, { type: mimeType });
   const nav = globalThis.navigator as Navigator & { canShare?: (d: ShareData) => boolean };
   if (nav?.share && nav.canShare?.({ files: [file] })) {
     try {
       await nav.share({ files: [file], title: name });
-      return;
+      return true;
     } catch (e) {
-      if ((e as Error)?.name === 'AbortError') return;
+      if ((e as Error)?.name === 'AbortError') return false;
     }
   }
   const url = URL.createObjectURL(blob);
@@ -45,6 +47,7 @@ async function shareWeb(name: string, content: string | Uint8Array, mimeType: st
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return true;
 }
 
 export async function pickTextFile(): Promise<{ name: string; text: string } | null> {
@@ -66,7 +69,7 @@ export async function shareProgram(p: Program) {
 // ───────── Бэкап ─────────
 
 export async function shareBackup() {
-  await share(`pero-backup-${stamp()}.json`, JSON.stringify(dumpAll()), 'application/json');
+  if (await share(`pero-backup-${stamp()}.json`, JSON.stringify(dumpAll()), 'application/json')) setSetting('backup.lastAt', Date.now());
 }
 
 export async function importBackup(): Promise<boolean> {
@@ -171,7 +174,7 @@ export async function exportExcel() {
   });
 
   // 5. Вес тела
-  const bodyRows = listBody().map((b) => ({ 'Дата': new Date(b.date), 'Вес, кг': b.weight ?? '', 'Талия, см': b.waist ?? '', 'Грудь, см': b.chest ?? '', 'Бицепс, см': b.arm ?? '', 'Ягодицы, см': b.hips ?? '', 'Бедро, см': b.thigh ?? '', 'Заметка': b.note ?? '' }));
+  const bodyRows = listBody().map((b) => ({ 'Дата': new Date(b.date), 'Вес, кг': b.weight ?? '', 'Талия, см': b.waist ?? '', 'Плечи, см': b.shoulders ?? '', 'Грудь, см': b.chest ?? '', 'Бицепс, см': b.arm ?? '', 'Ягодицы, см': b.hips ?? '', 'Бедро, см': b.thigh ?? '', 'Заметка': b.note ?? '' }));
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, sheet(sessRows, [17, 16, 10, 8, 10, 10, 10, 10, 40]), 'Тренировки');

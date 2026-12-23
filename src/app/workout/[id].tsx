@@ -7,20 +7,22 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useTheme } from '../../theme';
 import { useLive } from '../../db/hooks';
 import {
-  deleteSession, deleteSet, finishSession, getActiveProgram, getPref, getSession, getSetting, lastSetsFor, listSets, setsForExercise, updateSet,
+  deleteSession, finishSession, getActiveProgram, getSession, getSetting, listPrefs, listSets, setsForExercise, updateSet,
 } from '../../db/repo';
-import { addExercise, addSet, addWarmups, cleanupSession, defsFor, removeExercise, switchSides, switchVariant } from '../../features/session';
+import { addExercise, addSet, addWarmups, adviceFor, cleanupSession, defsFor, removeExercise, removeSet, switchSides, switchVariant } from '../../features/session';
 import { setPickHandler } from '../../features/picker';
 import { getRest, startRest, stopRest } from '../../features/timer';
 import { checkAchievements } from '../../features/achievements';
 import { refreshWidget } from '../../widget/handler';
-import { e1rm, incrementFor, suggestWeight, type SetLog } from '../../core/training';
+import { e1rm, type SetLog } from '../../core/training';
+import { activeSet, effectiveEnd, nextAfter, supersetOf } from '../../core/flow';
 import { clock, num, parseRange, plural } from '../../core/units';
 import { Btn, Card, Field, IconBtn, Press, Row, Sheet, Txt, success, thud, toast } from '../../ui/kit';
 import { ExerciseCard, NumberSheet, RestBar, RirSheet, type NumberField } from '../../ui/workout';
 import { Icon } from '../../ui/Icon';
 
-type Edit = { row: SetLog; field: NumberField } | null;
+/** mark — после ввода сразу отметить подход (нажали галочку, а вес ещё не введён) */
+type Edit = { row: SetLog; field: NumberField; mark?: boolean } | null;
 
 export default function WorkoutScreen() {
   useKeepAwake();
@@ -34,6 +36,7 @@ export default function WorkoutScreen() {
   const program = useLive(() => getActiveProgram());
   const defs = useMemo(() => defsFor(program), [program]);
   const step = useLive(() => getSetting('weightStep', 0.5));
+  const prefs = useLive(() => listPrefs());
   const suggestWarmup = program?.program.warmup?.suggest ?? true;
 
   const [edit, setEdit] = useState<Edit>(null);
@@ -46,27 +49,28 @@ export default function WorkoutScreen() {
   const [fatigue, setFatigue] = useState<number | null>(null);
   const [pending, setPending] = useState<{ setId: number; plannedS: number; label: string } | null>(null);
 
-  const lastCache = useRef(new Map<string, SetLog[]>());
+  const lastCache = useRef(new Map<string, ReturnType<typeof adviceFor>>());
   const live = useRef<{ toggle: (r: SetLog) => void; blocks: { plan: { exercise: string }; rows: SetLog[] }[]; rows: SetLog[]; sessionId: number }>(null!);
   const handlers = useRef(makeHandlers(live, { setEdit: (e) => setEdit(e), setRirRow: (r) => setRirRow(r), setRowMenu: (r) => setRowMenu(r), setMenu: (p) => setMenu(p), push: (u) => router.push(u as never) }));
-  useMemo(() => lastCache.current.clear(), [sessionId]);
+  // Шаг прибавки можно поменять на странице упражнения прямо во время тренировки
+  useMemo(() => lastCache.current.clear(), [sessionId, program, prefs]);
   // Данные по каждому упражнению: строки, прошлый раз, подсказка
   const blocks = useMemo(() => {
     if (!session) return [];
     return session.plan.exercises.map((plan, position) => {
       const def = defs.get(plan.exercise);
       const r = rows.filter((x) => x.position === position);
-      const variantId = r[0]?.variantId ?? null;
-      // Прошлые подходы не меняются во время тренировки: читаем один раз на упражнение и вариант
-      const lk = `${plan.exercise}|${variantId}`;
-      let last = lastCache.current.get(lk);
-      if (!last) lastCache.current.set(lk, (last = lastSetsFor(plan.exercise, variantId, sessionId)));
-      const inc = incrementFor(def, variantId, getPref(plan.exercise).increment);
-      const sug = suggestWeight(plan, last, inc, program?.program.progression?.type ?? 'double');
+      // Если вариант сменили посреди упражнения, карточка показывает вариант оставшихся подходов
+      const variantId = (r.find((x) => !x.completedAt && x.kind === 'work') ?? r[r.length - 1])?.variantId ?? null;
       const sidesMode: 'both' | 'each' = r.some((x) => x.side !== 'both') ? 'each' : 'both';
+      // Прошлые подходы не меняются во время тренировки: читаем один раз на упражнение и вариант
+      const lk = `${position}|${plan.exercise}|${variantId}|${sidesMode}`;
+      let advice = lastCache.current.get(lk);
+      if (!advice) lastCache.current.set(lk, (advice = adviceFor(plan, def, variantId, sidesMode === 'each', program?.program.progression?.type ?? 'double', sessionId)));
+      const { last, inc, sug } = advice;
       return { plan, position, def, rows: r, last, sug, inc, variantId, sidesMode };
     });
-  }, [session, rows, defs, sessionId, program]);
+  }, [session, rows, defs, sessionId, program, prefs]);
 
   // Сначала рисуем 3 упражнения (экран открывается сразу), остальные — следующими кадрами
   const [shown, setShown] = useState(3);
@@ -77,7 +81,7 @@ export default function WorkoutScreen() {
   }, [shown, blocks.length]);
 
   const firstWarmupPos = blocks.find((b) => b.def?.type === 'weight' && Math.max(0, ...b.rows.map((r) => r.weight ?? 0)) >= 40)?.position;
-  const activeRow = rows.find((r) => !r.completedAt) ?? null;
+  const activeRow = session ? activeSet(session.plan.exercises, rows) : null;
   const doneWork = rows.filter((r) => r.kind === 'work' && r.completedAt);
   const totalWork = rows.filter((r) => r.kind === 'work');
   const tonnage = doneWork.reduce((s, r) => s + (r.weight ?? 0) * (r.reps ?? 0), 0);
@@ -89,14 +93,14 @@ export default function WorkoutScreen() {
       </View>
     );
   }
-  const elapsed = ((session.finishedAt ?? Date.now()) - session.startedAt) / 1000;
+  const lastSetAt = rows.reduce<number | null>((m, r) => (r.completedAt && (m == null || r.completedAt > m) ? r.completedAt : m), null);
+  // Забыли завершить: конец тренировки — последний подход, а не сейчас
+  const endAt = session.finishedAt ?? effectiveEnd(session.startedAt, lastSetAt);
+  const forgotten = !session.finishedAt && Date.now() - endAt > 60000;
+  const elapsed = (endAt - session.startedAt) / 1000;
   const readOnly = !!session.finishedAt;
 
-  const nextLabel = (after: SetLog) => {
-    const next = rows.find((r) => !r.completedAt && r.id !== after.id);
-    if (!next) return 'последний подход';
-    return defs.get(next.exerciseId)?.name ?? next.exerciseId;
-  };
+  const nameOf = (id: string) => defs.get(id)?.name ?? id;
 
   const toggle = (r: SetLog) => {
     if (r.completedAt) {
@@ -107,10 +111,10 @@ export default function WorkoutScreen() {
     const def = defs.get(r.exerciseId);
     const b = blocks[r.position];
     if (def?.type === 'weight' && r.weight == null) {
-      setEdit({ row: r, field: 'weight' });
+      setEdit({ row: r, field: 'weight', mark: true });
       return;
     }
-    const patch: Partial<SetLog> = { completedAt: Date.now() };
+    const patch: Partial<SetLog> = { completedAt: session.finishedAt ?? Date.now() };
     if (def?.type === 'time') {
       if (r.durationS == null) patch.durationS = parseRange(b.plan.reps).min;
     } else if (r.reps == null) {
@@ -120,9 +124,13 @@ export default function WorkoutScreen() {
     if (getRest()) stopRest();
     updateSet(r.id, patch);
     success();
-    // Отдых после подхода по одной стороне — только после второй стороны
-    const sameIndexOther = r.side === 'left' ? rows.find((x) => x.position === r.position && x.setIndex === r.setIndex && x.side === 'right' && !x.completedAt) : null;
-    if (!sameIndexOther) setPending({ setId: r.id, plannedS: r.restPlannedS ?? 120, label: nextLabel(r) });
+    // Без отдыха идут вторая сторона того же подхода и партнёр по суперсету
+    const { next, rest } = nextAfter(session.plan.exercises, rows, r);
+    if (rest) setPending({ setId: r.id, plannedS: r.restPlannedS ?? 120, label: next ? nameOf(next.exerciseId) : 'последний подход' });
+    else {
+      setPending(null);
+      if (next && next.position !== r.position && !readOnly) toast(`Без отдыха: ${nameOf(next.exerciseId)}`, 'flame');
+    }
     checkRecord(r, { ...r, ...patch } as SetLog);
     checkAchievements();
   };
@@ -130,7 +138,7 @@ export default function WorkoutScreen() {
   const checkRecord = (r: SetLog, filled: SetLog) => {
     if (filled.kind !== 'work' || !filled.weight || !filled.reps) return;
     const v = e1rm(filled.weight, filled.reps, filled.rir ?? 0);
-    const hist = setsForExercise(r.exerciseId).filter((x) => x.sessionId !== sessionId && x.kind === 'work' && x.weight && x.reps && x.variantId === r.variantId);
+    const hist = setsForExercise(r.exerciseId).filter((x) => x.sessionId !== sessionId && x.kind === 'work' && x.weight && x.reps && x.variantId === r.variantId && (x.side === 'both') === (r.side === 'both'));
     if (hist.length < 2) return;
     const best = Math.max(...hist.map((x) => e1rm(x.weight!, x.reps!, x.rir ?? 0)));
     if (v > best + 0.01) {
@@ -139,9 +147,10 @@ export default function WorkoutScreen() {
     }
   };
 
-  const applyNumber = (v: number | null) => {
+  const applyNumber = (v: number | null, done?: boolean) => {
     if (!edit) return;
-    const { row, field } = edit;
+    const { row, field, mark } = edit;
+    const filled = { ...row, [field === 'duration' ? 'durationS' : field]: v == null || field === 'weight' ? v : Math.round(v) };
     if (field === 'weight') {
       updateSet(row.id, { weight: v });
       // Новый вес переносим в следующие незаполненные подходы этого упражнения
@@ -153,6 +162,7 @@ export default function WorkoutScreen() {
     } else if (field === 'reps') updateSet(row.id, { reps: v == null ? null : Math.round(v) });
     else updateSet(row.id, { durationS: v == null ? null : Math.round(v) });
     setEdit(null);
+    if ((done || mark) && v != null) toggle(filled);
   };
 
   const startPending = () => {
@@ -177,7 +187,7 @@ export default function WorkoutScreen() {
       router.back();
       return;
     }
-    finishSession(sessionId, { note: note.trim() || undefined, mood, fatigue });
+    finishSession(sessionId, { at: endAt, note: note.trim() || undefined, mood, fatigue });
     success();
     setFinishOpen(false);
     checkAchievements();
@@ -223,7 +233,7 @@ export default function WorkoutScreen() {
             </Text>
           </View>
           <View style={{ backgroundColor: t.id === 'energy' ? 'rgba(255,255,255,0.16)' : t.c.chip, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6 }}>
-            <Elapsed from={session.startedAt} to={session.finishedAt} style={{ fontFamily: t.f.num, fontSize: 14, color: t.c.onHeader, fontVariant: ['tabular-nums'] }} />
+            <Elapsed from={session.startedAt} to={session.finishedAt ?? (forgotten ? endAt : null)} style={{ fontFamily: t.f.num, fontSize: 14, color: t.c.onHeader, fontVariant: ['tabular-nums'] }} />
           </View>
           {!readOnly && (
             <Press onPress={() => setFinishOpen(true)} style={{ marginLeft: 6, backgroundColor: t.c.accent, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 }}>
@@ -245,6 +255,7 @@ export default function WorkoutScreen() {
             def={b.def}
             rows={b.rows}
             last={b.last}
+            mates={supersetOf(session.plan.exercises, b.position).filter((p) => p !== b.position).map((p) => nameOf(session.plan.exercises[p].exercise)).join(' + ')}
             hint={b.sug.text}
             hintKind={b.sug.reason === 'increase' ? 'increase' : b.sug.reason === 'reduce' ? 'reduce' : 'other'}
             variantId={b.variantId}
@@ -273,6 +284,7 @@ export default function WorkoutScreen() {
 
       {sheet && (
         <NumberSheet
+          key={`${edit!.row.id}-${edit!.field}`} canMark={edit!.field !== 'weight' && !edit!.row.completedAt}
           open={!!edit} field={edit!.field} value={sheet.value} title={sheet.title} unit={sheet.unit} steps={sheet.steps} quick={sheet.quick}
           onClose={() => setEdit(null)} onDone={applyNumber}
         />
@@ -293,7 +305,7 @@ export default function WorkoutScreen() {
             {!blocks[menu].rows.some((r) => r.kind === 'warmup') && blocks[menu].def?.type === 'weight' && (
               <Btn kind="secondary" icon="flame" title="Добавить разминку" onPress={() => { const n = addWarmups(sessionId, menu, rows); setMenu(null); toast(n ? 'Разминка добавлена' : 'Для такого веса разминка не нужна', 'flame'); }} />
             )}
-            <Btn kind="danger" icon="trash" title="Убрать из тренировки" onPress={() => { removeExercise(sessionId, menu); setMenu(null); }} />
+            <Btn kind="danger" icon="trash" title="Убрать из тренировки" onPress={() => { const name = nameOf(blocks[menu].plan.exercise); const undo = removeExercise(sessionId, menu); setPending(null); setMenu(null); if (undo) toast(`Убрано: ${name}`, 'trash', { label: 'Отменить', onPress: undo }); }} />
           </>
         )}
       </Sheet>
@@ -302,7 +314,7 @@ export default function WorkoutScreen() {
         {rowMenu && (
           <>
             {rowMenu.restActualS != null && <Txt v="small">Отдых после подхода: {clock(rowMenu.restActualS)} из {clock(rowMenu.restPlannedS ?? 0)}</Txt>}
-            <Btn kind="danger" icon="trash" title="Удалить подход" onPress={() => { deleteSet(rowMenu.id); setRowMenu(null); }} />
+            <Btn kind="danger" icon="trash" title="Удалить подход" onPress={() => { const undo = removeSet(rowMenu); if (pending?.setId === rowMenu.id) setPending(null); setRowMenu(null); toast('Подход удалён', 'trash', { label: 'Отменить', onPress: undo }); }} />
           </>
         )}
       </Sheet>
@@ -315,6 +327,7 @@ export default function WorkoutScreen() {
               <Stat label="Подходов" value={String(doneWork.length)} />
               <Stat label="Тоннаж" value={`${num(tonnage / 1000)} т`} />
             </Row>
+            {forgotten && <Txt v="small">Последний подход был {when(lastSetAt!)}. Концом тренировки запишу это время, а не текущее.</Txt>}
             {doneWork.length < totalWork.length && <Txt v="small">Невыполненные подходы ({totalWork.length - doneWork.length}) не сохранятся.</Txt>}
             <Scale title="Самочувствие" value={mood} onChange={setMood} labels={['Ужасно', 'Плохо', 'Норм', 'Хорошо', 'Отлично']} />
             <Scale title="Усталость" value={fatigue} onChange={setFatigue} labels={['Свежий', 'Легко', 'Средне', 'Устал', 'Выжат']} />
@@ -333,6 +346,12 @@ export default function WorkoutScreen() {
     </View>
   );
 }
+
+const when = (ms: number) => {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? `в ${time}` : `${d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })} в ${time}`;
+};
 
 function Scale({ title, value, onChange, labels }: { title: string; value: number | null; onChange: (v: number | null) => void; labels: string[] }) {
   const t = useTheme();
@@ -387,7 +406,10 @@ function makeHandlers(live: LiveRef, set: Setters) {
     toggle: (r: SetLog) => live.current.toggle(r),
     edit: (row: SetLog, f: NumberField | 'rir') => (f === 'rir' ? set.setRirRow(row) : set.setEdit({ row, field: f })),
     longRow: (row: SetLog) => set.setRowMenu(row),
-    variant: per((pos) => (v: string) => switchVariant(live.current.sessionId, pos, ex(pos), v)),
+    variant: per((pos) => (v: string) => {
+      const kept = switchVariant(live.current.sessionId, pos, ex(pos), v);
+      if (kept) toast('Сделанные подходы остались с прежним вариантом', 'info');
+    }),
     sides: per((pos) => (m: 'both' | 'each') => {
       if (!switchSides(live.current.sessionId, pos, ex(pos), m)) toast('Нельзя переключить: уже есть выполненные подходы', 'info');
     }),

@@ -69,8 +69,22 @@ export default function ProgramEditor() {
     });
     setSel(nid);
   };
+  // «Отменить» может сработать, когда экран уже закрыт: берём свежую программу из базы и сохраняем сами
+  const undoable = (text: string, fix: (d: Program) => void) => toast(text, 'trash', {
+    label: 'Отменить',
+    onPress: () => {
+      const cur = getProgram(pid)?.program;
+      if (!cur) return;
+      fix(cur);
+      saveProgram(cur, { id: pid });
+      setP(cur);
+    },
+  });
   const deleteDay = () => {
     if (p.workouts.length <= 1) return toast('В программе должна остаться хотя бы одна тренировка', 'info');
+    const at = wi;
+    const day = structuredClone(w);
+    const sched = structuredClone(p.schedule);
     update((d) => {
       d.workouts = d.workouts.filter((x) => x.id !== w.id);
       if (d.schedule.type === 'weekly') for (const k of WEEKDAYS) if (d.schedule.days[k] === w.id) delete d.schedule.days[k];
@@ -78,6 +92,15 @@ export default function ProgramEditor() {
       return d;
     });
     setSel(p.workouts.find((x) => x.id !== w.id)!.id);
+    undoable(`Удалено: ${day.name}`, (d) => {
+      if (d.workouts.some((x) => x.id === day.id)) return;
+      d.workouts.splice(Math.min(at, d.workouts.length), 0, day);
+      if (sched.type === 'weekly' && d.schedule.type === 'weekly') {
+        for (const k of WEEKDAYS) if (sched.days[k] === day.id && !d.schedule.days[k]) d.schedule.days[k] = day.id;
+      } else if (sched.type === 'rotation' && d.schedule.type === 'rotation') {
+        sched.order.forEach((x, i) => { if (x === day.id && d.schedule.type === 'rotation') d.schedule.order.splice(Math.min(i, d.schedule.order.length), 0, x); });
+      }
+    });
   };
   const addExercise = () => {
     setPickHandler((exId) => {
@@ -270,7 +293,13 @@ export default function ProgramEditor() {
             )}
             <Field label="Заметка" value={editing.note ?? ''} onChangeText={(s) => updateX(editIdx, { note: s || undefined })} placeholder="Например, с паузой внизу" />
             <Btn title="Готово" onPress={() => setEditIdx(null)} />
-            <Btn kind="danger" icon="trash" title="Убрать упражнение" onPress={() => { const i = editIdx; setEditIdx(null); updateW((ww) => { ww.exercises.splice(i, 1); }); }} />
+            <Btn kind="danger" icon="trash" title="Убрать упражнение" onPress={() => { const i = editIdx; const wid = w.id; const item = structuredClone(w.exercises[i]);
+              setEditIdx(null);
+              updateW((ww) => { ww.exercises.splice(i, 1); });
+              undoable(`Убрано: ${defs.get(item.exercise)?.name ?? item.exercise}`, (d) => {
+                const ww = d.workouts.find((x) => x.id === wid);
+                ww?.exercises.splice(Math.min(i, ww.exercises.length), 0, item);
+              }); }} />
           </>
         )}
       </Sheet>

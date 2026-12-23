@@ -7,6 +7,7 @@ import { useLive } from '../db/hooks';
 import { getSetting, setSetting } from '../db/repo';
 import { exportExcel, importBackup, shareAiKit, shareBackup } from '../features/files';
 import { startRest, stopRest } from '../features/timer';
+import { isNewYearSeason } from '../core/season';
 import { num } from '../core/units';
 import { Btn, Card, Chip, Field, Press, Row, Screen, SectionTitle, Sheet, Txt, toast } from '../ui/kit';
 import { Icon } from '../ui/Icon';
@@ -19,7 +20,10 @@ export default function Settings() {
   const [restoreOpen, setRestoreOpen] = useState(false);
   const run = (f: () => Promise<unknown>) => f().catch((e) => toast((e as Error).message, 'info'));
 
-  const options: { id: ThemeChoice; name: string; note: string }[] = [
+  const lastBackup = useLive(() => getSetting('backup.lastAt', 0));
+
+  const options: { id: ThemeChoice | 'newyear'; name: string; note: string }[] = [
+    ...(isNewYearSeason() ? [{ id: 'newyear' as const, name: 'Новогодняя', note: 'До 8 января' }] : []),
     { id: 'system', name: 'Как в системе', note: 'Днём Мел, ночью Графит' },
     { id: 'graphite', name: 'Графит', note: 'Тёмная' },
     { id: 'chalk', name: 'Мел', note: 'Светлая' },
@@ -81,6 +85,7 @@ export default function Settings() {
       <SectionTitle>Данные</SectionTitle>
       <Card style={{ gap: 10 }}>
         <Txt v="small">Всё хранится только на этом телефоне. Делай бэкап раз в пару недель и кидай его себе в Telegram или на Google Диск.</Txt>
+        {lastBackup > 0 && <Txt v="small">Последний бэкап: {new Date(lastBackup).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}</Txt>}
         <Btn kind="secondary" icon="file" title="Выгрузить в Excel" onPress={() => run(exportExcel)} />
         <Btn kind="secondary" icon="share" title="Сохранить бэкап" onPress={() => run(shareBackup)} />
         <Btn kind="secondary" icon="import" title="Восстановить из бэкапа" onPress={() => setRestoreOpen(true)} />

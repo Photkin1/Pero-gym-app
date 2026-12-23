@@ -3,6 +3,8 @@
   <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
   <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
   <uses-permission android:name="android.permission.VIBRATE" />
+  <!-- Уведомление звонящего таймера держится поверх экрана, пока его не остановят -->
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
   <application>
     <receiver android:name="expo.modules.resttimer.RestEndReceiver" android:exported="false" />
   </application>

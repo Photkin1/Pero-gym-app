@@ -7,6 +7,7 @@ type Native = {
   addListener(event: 'onStop', cb: () => void): { remove(): void };
   show(endsAt: number, title: string, body: string, endTitle: string, endBody: string, endColor: string): void;
   hide(): void;
+  endsAt(): number;
 };
 const M = Platform.OS === 'android' ? requireOptionalNativeModule<Native>('RestTimer') : null;
 
@@ -23,6 +24,15 @@ export function hideRestNotification() {
   try {
     M?.hide();
   } catch {}
+}
+
+/** Момент конца идущего таймера, 0 — таймера нет, null — нативного модуля нет */
+export function nativeRestEndsAt(): number | null {
+  try {
+    return M ? M.endsAt() : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Нажали «Стоп» в уведомлении */

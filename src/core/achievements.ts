@@ -38,7 +38,7 @@ function prCount(c: AchContext) {
   let n = 0;
   for (const s of [...work(c)].sort((a, b) => a.startedAt - b.startedAt)) {
     if (!s.weight || !s.reps) continue;
-    const k = `${s.exerciseId}|${s.variantId}`;
+    const k = `${s.exerciseId}|${s.variantId}|${s.side === 'both' ? 'both' : 'each'}`;
     const e = e1rm(s.weight, s.reps, s.rir ?? 0);
     const prev = best.get(k);
     if (prev !== undefined && e > prev + 0.01) n++;
@@ -52,7 +52,7 @@ function bestGain(c: AchContext) {
   const top = new Map<string, number>();
   for (const s of [...work(c)].sort((a, b) => a.startedAt - b.startedAt)) {
     if (!s.weight || !s.reps) continue;
-    const k = `${s.exerciseId}|${s.variantId}`;
+    const k = `${s.exerciseId}|${s.variantId}|${s.side === 'both' ? 'both' : 'each'}`;
     const e = e1rm(s.weight, s.reps, s.rir ?? 0);
     if (!first.has(k)) first.set(k, e);
     top.set(k, Math.max(top.get(k) ?? 0, e));

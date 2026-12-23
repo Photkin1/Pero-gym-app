@@ -21,6 +21,7 @@ export default function ExerciseScreen() {
   const pref = useLive(() => getPref(id), [id]);
   const history = useLive(() => setsForExercise(id), [id]);
   const [variant, setVariant] = useState<string | null>(pref.variantId ?? def?.variants?.[0]?.id ?? null);
+  const [sides, setSides] = useState<'both' | 'each' | null>(null);
   const [metric, setMetric] = useState<'e1rm' | 'top'>('e1rm');
 
   if (!def) {
@@ -31,7 +32,11 @@ export default function ExerciseScreen() {
     );
   }
 
-  const rows = history.filter((s) => s.kind === 'work' && (variant == null || s.variantId === variant));
+  const all = history.filter((s) => s.kind === 'work' && (variant == null || s.variantId === variant));
+  // «Двумя» и «по одной» — разные веса: на одном графике их не смешиваем
+  const modes = new Set(all.map((s) => (s.side === 'both' ? 'both' : 'each')));
+  const mode = sides && modes.has(sides) ? sides : all.length && all[all.length - 1].side !== 'both' ? 'each' : 'both';
+  const rows = all.filter((s) => (s.side === 'both') === (mode === 'both'));
   const bySession = new Map<number, typeof rows>();
   for (const r of rows) bySession.set(r.sessionId, [...(bySession.get(r.sessionId) ?? []), r]);
   const sessions = [...bySession.values()].map((ss) => {
@@ -88,6 +93,7 @@ export default function ExerciseScreen() {
       {!isTime && (
         <>
           <SectionTitle>Прогресс</SectionTitle>
+          {modes.size > 1 && <Segmented value={mode} onChange={setSides} options={[{ id: 'both', label: 'Обе стороны' }, { id: 'each', label: 'По одной' }]} />}
           <Row gap={8}>
             <Mini label="Расчётный 1ПМ" value={bestE ? `${num(bestE)} кг` : '—'} />
             <Mini label="Макс. вес" value={bestW ? `${num(bestW)} кг` : '—'} />

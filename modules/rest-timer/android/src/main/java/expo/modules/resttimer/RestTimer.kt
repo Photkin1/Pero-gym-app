@@ -21,12 +21,16 @@ import androidx.core.app.NotificationCompat
 
 // Таймер отдыха как у системных часов:
 // - постоянное уведомление с крупным отсчётом (шторка, строка состояния, экран блокировки);
-// - точный будильник на момент конца: звонок ~5 с и переключение на счёт «+0:01, +0:02…».
+// - точный будильник на момент конца: звонок ~5 с и второе уведомление со счётом «+0:01, +0:02…» и «Стоп».
+//   Оно всплывает сверху экрана и держится там, пока его не остановят или не смахнут.
 // Всё делает система, поэтому работает и когда приложение свернуто или телефон заблокирован.
 object RestTimer {
   const val TAG = "PeroRestTimer"
   private const val ID = 4207
+  private const val RING_ID = 4208
   private const val CHANNEL = "rest-ongoing"
+  // Важность канала после создания не меняется, поэтому для всплывающего уведомления канал отдельный
+  private const val RING_CHANNEL = "rest-ring"
   private const val PREFS = "pero_rest_timer"
   private val ACCENT = Color.parseColor("#FF6B4A")
   // Цвет счёта «+» — как у таймера в приложении (зависит от темы)
@@ -54,6 +58,8 @@ object RestTimer {
   private val main = Handler(Looper.getMainLooper())
   private var backup: Runnable? = null
   private var player: MediaPlayer? = null
+  // Отпускает будильник, когда звонок закончился или его остановили
+  private var ringDone: (() -> Unit)? = null
 
   fun stopFromNotification(ctx: Context) {
     Log.i(TAG, "stop pressed")
@@ -61,16 +67,29 @@ object RestTimer {
     onStop?.invoke()
   }
 
+  fun endsAt(ctx: Context): Long = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("endsAt", 0L)
+
   fun hide(ctx: Context) {
     cancelAlarm(ctx)
+    stopRinging(ctx)
+    ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+    nm(ctx).cancel(ID)
+    nm(ctx).cancel(RING_ID)
+    Log.i(TAG, "hide")
+  }
+
+  private fun stopRinging(ctx: Context) {
     try {
       player?.stop()
       player?.release()
     } catch (_: Exception) {}
     player = null
-    ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
-    nm(ctx).cancel(ID)
-    Log.i(TAG, "hide")
+    try {
+      @Suppress("DEPRECATION")
+      (ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator).cancel()
+    } catch (_: Exception) {}
+    ringDone?.invoke()
+    ringDone = null
   }
 
   /** Срабатывание будильника: звонок и переход на счёт в плюс */
@@ -106,7 +125,9 @@ object RestTimer {
 
   private fun post(ctx: Context, endsAt: Long, title: String, body: String, overtime: Boolean) {
     if (Build.VERSION.SDK_INT >= 26) {
-      val ch = NotificationChannel(CHANNEL, "Таймер отдыха", NotificationManager.IMPORTANCE_LOW).apply {
+      // Звук и вибрацию даём сами, поэтому оба канала без них
+      val ch = (if (overtime) NotificationChannel(RING_CHANNEL, "Отдых закончился", NotificationManager.IMPORTANCE_HIGH)
+      else NotificationChannel(CHANNEL, "Таймер отдыха", NotificationManager.IMPORTANCE_LOW)).apply {
         setShowBadge(false)
         setSound(null, null)
         enableVibration(false)
@@ -118,7 +139,7 @@ object RestTimer {
     val pi = launch?.let { PendingIntent.getActivity(ctx, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }
     val icon = ctx.resources.getIdentifier("notification_icon", "drawable", ctx.packageName).takeIf { it != 0 }
       ?: ctx.applicationInfo.icon
-    val n = NotificationCompat.Builder(ctx, CHANNEL)
+    val n = NotificationCompat.Builder(ctx, if (overtime) RING_CHANNEL else CHANNEL)
       .setSmallIcon(icon)
       .setColor(ACCENT)
       .setContentTitle(title)
@@ -130,13 +151,25 @@ object RestTimer {
       .setShowWhen(false)
       .setOngoing(true)
       .setOnlyAlertOnce(true)
-      .setSilent(true)
-      .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-      .setPriority(NotificationCompat.PRIORITY_LOW)
-      .apply { if (pi != null) setContentIntent(pi) }
+      .apply {
+        if (pi != null) setContentIntent(pi)
+        if (overtime) {
+          setCustomHeadsUpContentView(views(ctx, R.layout.rest_timer_small, endsAt, title, body, true))
+          setCategory(NotificationCompat.CATEGORY_ALARM)
+          setPriority(NotificationCompat.PRIORITY_MAX)
+          // С fullScreenIntent система не прячет всплывшее уведомление через несколько секунд,
+          // а на заблокированном телефоне включает экран
+          if (pi != null) setFullScreenIntent(pi, true)
+        } else {
+          setSilent(true)
+          setCategory(NotificationCompat.CATEGORY_STOPWATCH)
+          setPriority(NotificationCompat.PRIORITY_LOW)
+        }
+      }
       .build()
-    nm(ctx).notify(ID, n)
+    nm(ctx).notify(if (overtime) RING_ID else ID, n)
+    nm(ctx).cancel(if (overtime) ID else RING_ID)
     Log.i(TAG, "notify overtime=$overtime in=${endsAt - System.currentTimeMillis()}ms title=$title")
   }
 
@@ -184,6 +217,7 @@ object RestTimer {
   }
 
   private fun playChime(ctx: Context, done: () -> Unit) {
+    ringDone = done
     try {
       val attrs = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ALARM)
@@ -192,6 +226,7 @@ object RestTimer {
       val mp = MediaPlayer.create(ctx, R.raw.rest_timer_end, attrs, 0)
       if (mp == null) {
         Log.w(TAG, "chime: MediaPlayer.create returned null")
+        ringDone = null
         return done()
       }
       player?.release()
@@ -200,12 +235,14 @@ object RestTimer {
         Log.i(TAG, "chime done")
         it.release()
         if (player === it) player = null
+        ringDone = null
         done()
       }
       mp.start()
       Log.i(TAG, "chime started duration=${mp.duration}ms")
     } catch (e: Exception) {
       Log.w(TAG, "chime failed", e)
+      ringDone = null
       done()
     }
   }

@@ -1,5 +1,5 @@
 // Заставка при запуске. Обычная: «pero» прописывается, сверху плавно падает перо и садится на «o».
-// С 1 декабря по 14 января: ёлка из блинов с гирей вместо звезды и снегом.
+// С 1 декабря по 8 января: ёлка из блинов с гирей вместо звезды и снегом.
 // Тап по экрану пропускает заставку.
 import { useEffect, useMemo } from 'react';
 import { Dimensions, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -8,12 +8,9 @@ import Animated, {
   withDelay, withRepeat, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, Ellipse, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { isNewYearSeason } from '../core/season';
 
 const ACC = '#ff6b4a';
-
-export function isNewYearSeason(d = new Date()) {
-  return d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 14);
-}
 
 export function Intro({ onDone }: { onDone: () => void }) {
   const reduced = useReducedMotion();

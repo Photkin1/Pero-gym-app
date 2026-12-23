@@ -60,8 +60,11 @@ export default function Stats() {
   // Сила по упражнению
   const strength = useMemo(() => {
     const by = new Map<number, { at: number; e: number }>();
+    // Штанга и гантели, «двумя» и «по одной» — разные веса: показываем то, что делал последним
+    const lastSet = exSets.filter((s) => s.kind === 'work' && s.weight && s.reps).pop();
     for (const s of exSets) {
       if (s.kind !== 'work' || !s.weight || !s.reps) continue;
+      if (s.variantId !== lastSet!.variantId || (s.side === 'both') !== (lastSet!.side === 'both')) continue;
       const e = e1rm(s.weight, s.reps, s.rir ?? 0);
       const cur = by.get(s.sessionId);
       if (!cur || e > cur.e) by.set(s.sessionId, { at: s.startedAt, e });
@@ -69,7 +72,7 @@ export default function Stats() {
     const pts = [...by.values()].sort((a, b) => a.at - b.at).map((p) => ({ x: p.at, y: p.e }));
     const first = pts[0]?.y ?? 0;
     const lastV = pts[pts.length - 1]?.y ?? 0;
-    return { pts, delta: lastV - first, best: Math.max(0, ...pts.map((p) => p.y)) };
+    return { pts, variantId: lastSet?.variantId ?? null, each: !!lastSet && lastSet.side !== 'both', delta: lastV - first, best: Math.max(0, ...pts.map((p) => p.y)) };
   }, [exSets]);
 
   // Объём недели по мышцам против плана
@@ -164,7 +167,7 @@ export default function Stats() {
                   <Row>
                     <View style={{ flex: 1 }}>
                       <Txt v="h3">{defs.get(exId)?.name}</Txt>
-                      <Txt v="small">Расчётный 1ПМ по лучшему подходу</Txt>
+                      <Txt v="small">{[defs.get(exId)?.variants?.find((v) => v.id === strength.variantId)?.name, strength.each && 'по одной', 'расчётный 1ПМ'].filter(Boolean).join(' · ')}</Txt>
                     </View>
                     <View style={{ alignItems: 'flex-end' }}>
                       <Text style={{ fontFamily: t.f.num, fontSize: 22, color: t.c.ink }}>{num(strength.best)} кг</Text>

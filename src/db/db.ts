@@ -152,6 +152,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE body_metric ADD COLUMN hips REAL;   -- ягодицы
   ALTER TABLE body_metric ADD COLUMN thigh REAL;
   `,
+  // 4: обхват плеч, см
+  `
+  ALTER TABLE body_metric ADD COLUMN shoulders REAL;
+  `,
 ];
 
 export function migrate() {

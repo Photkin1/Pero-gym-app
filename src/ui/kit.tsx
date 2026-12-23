@@ -12,6 +12,7 @@ import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../theme';
 import { Icon, type IconName } from './Icon';
+import { Garland } from './Garland';
 
 export const tap = () => Haptics.selectionAsync().catch(() => {});
 export const thud = () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -224,6 +225,7 @@ export function Screen({ title, subtitle, children, right, back, scroll = true, 
       </View>
       {title && <Txt v="title" color={band ? t.c.onHeader : t.c.ink} style={{ marginTop: 2 }}>{title}</Txt>}
       {subtitle && <Txt v="small" color={band ? t.c.onHeaderMuted : t.c.muted} style={{ marginTop: 4 }}>{subtitle}</Txt>}
+      {headerBand && t.id === 'newyear' && <View style={{ marginHorizontal: -16, marginTop: 8, marginBottom: -8 }}><Garland /></View>}
     </View>
   );
   return (
@@ -344,15 +346,17 @@ const SHEET_START = 420;
 
 // ───────── Всплывающее сообщение ─────────
 
-let toastSetter: ((m: { text: string; icon?: IconName } | null) => void) | null = null;
-export function toast(text: string, icon?: IconName) {
-  toastSetter?.({ text, icon });
+type Toast = { text: string; icon?: IconName; action?: { label: string; onPress: () => void } };
+let toastSetter: ((m: Toast | null) => void) | null = null;
+/** С action сообщение висит дольше, чтобы успеть нажать «Отменить» */
+export function toast(text: string, icon?: IconName, action?: Toast['action']) {
+  toastSetter?.({ text, icon, action });
 }
 import { useState } from 'react';
 export function ToastHost() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
-  const [m, setM] = useState<{ text: string; icon?: IconName } | null>(null);
+  const [m, setM] = useState<Toast | null>(null);
   useEffect(() => {
     toastSetter = setM;
     return () => {
@@ -361,7 +365,7 @@ export function ToastHost() {
   }, []);
   useEffect(() => {
     if (!m) return;
-    const id = setTimeout(() => setM(null), 2600);
+    const id = setTimeout(() => setM(null), m.action ? 7000 : 2600);
     return () => clearTimeout(id);
   }, [m]);
   if (!m) return null;
@@ -370,11 +374,16 @@ export function ToastHost() {
       key={m.text}
       entering={FadeIn.duration(120)}
       exiting={FadeOut.duration(120)}
-      pointerEvents="none"
+      pointerEvents={m.action ? 'box-none' : 'none'}
       style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 92, backgroundColor: t.dark ? '#f1f2f4' : '#15171a', borderRadius: 16, paddingVertical: 13, paddingHorizontal: 16, flexDirection: 'row', gap: 10, alignItems: 'center' }}
     >
       {m.icon && <Icon name={m.icon} size={20} color={t.c.accent} />}
       <Text style={{ fontFamily: t.f.semibold, fontSize: 14.5, color: t.dark ? '#121316' : '#ffffff', flex: 1 }}>{m.text}</Text>
+      {m.action && (
+        <Pressable hitSlop={14} accessibilityRole="button" onPress={() => { tap(); m.action!.onPress(); setM(null); }}>
+          <Text style={{ fontFamily: t.f.bold, fontSize: 14.5, color: t.c.accent }}>{m.action.label}</Text>
+        </Pressable>
+      )}
     </Animated.View>
   );
 }

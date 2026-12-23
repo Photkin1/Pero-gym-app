@@ -59,7 +59,8 @@ export function incrementFor(def: ExerciseDef | undefined, variantId: string | n
  */
 const span = (r: { min: number; max: number }) => (r.min === r.max ? `${r.min}` : `${r.min}–${r.max}`);
 
-export function suggestWeight(plan: PlannedExercise, last: SetLog[], increment: number, progression: 'double' | 'linear' | 'none' = 'double'): Suggestion {
+export function suggestWeight(plan: PlannedExercise, last: SetLog[], increment: number, progression: 'double' | 'linear' | 'none' = 'double', def?: Pick<ExerciseDef, 'type' | 'increment'>): Suggestion {
+  if (def?.type === 'bodyweight') return suggestBodyweight(plan, last, increment, progression, def.increment != null);
   const work = last.filter((s) => s.kind === 'work' && s.weight != null && s.reps != null);
   const range = parseRange(plan.reps);
   const target = parseRange(plan.rir ?? 2);
@@ -73,16 +74,73 @@ export function suggestWeight(plan: PlannedExercise, last: SetLog[], increment: 
   if (progression === 'linear') return { weight: top + increment, bump: increment, reason: 'increase', text: `Линейная прогрессия: +${increment} кг` };
   // Все рабочие подходы с максимальным весом на верхней границе и с нужным запасом.
   // Подходов с этим весом должно быть не меньше, чем по плану (если какой-то пропустил, не торопимся).
-  const enoughSets = atTop.length >= plan.sets || atTop.length === work.length;
+  const doneSets = setCount(atTop);
+  const enoughSets = doneSets >= plan.sets;
   const allTop = enoughSets && atTop.every((s) => s.reps! >= range.max && (s.rir ?? target.min) >= target.min);
   if (allTop) {
     return { weight: top + increment, bump: increment, reason: 'increase', text: `В прошлый раз все подходы по ${range.max}. Пора +${String(increment).replace('.', ',')} кг` };
   }
+  if (setCount(work) < plan.sets && atTop.every((s) => s.reps! >= range.max)) {
+    return { weight: top, bump: 0, reason: 'repeat', text: `Тот же вес: в прошлый раз сделано ${doneSets} из ${plan.sets} подходов` };
+  }
+  if (enoughSets && atTop.every((s) => s.reps! >= range.max)) return { weight: top, bump: 0, reason: 'repeat', text: tooHard(target.min) };
   const below = atTop.filter((s) => s.reps! < range.min).length;
   if (below > atTop.length / 2) {
     return { weight: Math.max(0, top - increment), bump: -increment, reason: 'reduce', text: `Прошлый раз меньше ${range.min} повторений. Можно снизить вес` };
   }
   return { weight: top, bump: 0, reason: 'repeat', text: `Тот же вес, добери повторения до ${range.max}` };
+}
+
+const tooHard = (rir: number) => `Повторения набраны, но запас был меньше ${rir}. Повтори так же, чтобы далось легче`;
+
+/** Сколько подходов в списке: левая и правая сторона вместе считаются за один */
+const setCount = (sets: SetLog[]) => {
+  const one = sets.filter((s) => s.side === 'both').length;
+  const left = sets.filter((s) => s.side === 'left').length;
+  const right = sets.filter((s) => s.side === 'right').length;
+  return one + (left && right ? Math.min(left, right) : left + right);
+};
+
+/** Упражнения со своим весом: пустой вес означает «без дополнительного», это не «нет данных» */
+function suggestBodyweight(plan: PlannedExercise, last: SetLog[], increment: number, progression: 'double' | 'linear' | 'none', loadable: boolean): Suggestion {
+  const work = last.filter((s) => s.kind === 'work' && s.reps != null);
+  const range = parseRange(plan.reps);
+  const target = parseRange(plan.rir ?? 2);
+  if (!work.length) {
+    if (plan.start_weight != null) return { weight: plan.start_weight, bump: 0, reason: 'start-weight', text: 'Стартовый вес из программы' };
+    return { weight: null, bump: 0, reason: 'first-time', text: `Сделай ${span(range)} повторений с запасом ${span(target)}${loadable ? `. Вес добавишь, когда дойдёшь до ${range.max}` : ''}` };
+  }
+  const top = Math.max(...work.map((s) => s.weight ?? 0));
+  const atTop = work.filter((s) => (s.weight ?? 0) === top);
+  const same = top || null;
+  if (progression === 'none') return { weight: same, bump: 0, reason: 'repeat', text: top ? 'Вес как в прошлый раз' : 'Как в прошлый раз' };
+  if (atTop.every((s) => s.reps! >= range.max)) {
+    const done = setCount(atTop);
+    if (done < plan.sets) return { weight: same, bump: 0, reason: 'repeat', text: `В прошлый раз сделано ${done} из ${plan.sets} подходов. Сначала сделай все` };
+    if (atTop.every((s) => (s.rir ?? target.min) >= target.min)) {
+      if (!loadable && !top) return { weight: null, bump: 0, reason: 'repeat', text: `Все подходы по ${range.max}. Усложни: медленнее, с паузой или с весом` };
+      return { weight: top + increment, bump: increment, reason: 'increase', text: `В прошлый раз все подходы по ${range.max}. Пора добавить ${String(increment).replace('.', ',')} кг` };
+    }
+    return { weight: same, bump: 0, reason: 'repeat', text: tooHard(target.min) };
+  }
+  const below = atTop.filter((s) => s.reps! < range.min).length;
+  if (top && below > atTop.length / 2) {
+    return { weight: Math.max(0, top - increment) || null, bump: -increment, reason: 'reduce', text: `Прошлый раз меньше ${range.min} повторений. Можно снизить вес` };
+  }
+  return { weight: same, bump: 0, reason: 'repeat', text: `${top ? 'Тот же вес' : 'Без веса'}, добери повторения до ${range.max}` };
+}
+
+/** Стартовый вес в программе указан для её варианта и режима сторон: для других он не подходит */
+export function planFor(plan: PlannedExercise, variantId: string | null, each: boolean, def?: ExerciseDef): PlannedExercise {
+  const planEach = def?.sides === 'each' || plan.sides === 'each';
+  if ((plan.variant && plan.variant !== variantId) || planEach !== each) return { ...plan, start_weight: undefined };
+  return plan;
+}
+
+/** Вес для подхода: прибавка или снижение сразу во все подходы, иначе вес того же подхода в прошлый раз */
+export function weightForSet(sug: Suggestion, last: SetLog[], setIndex: number, side: Side): number | null {
+  if (sug.reason === 'increase' || sug.reason === 'reduce') return sug.weight;
+  return last.find((s) => s.kind === 'work' && s.setIndex === setIndex && s.side === side)?.weight ?? sug.weight;
 }
 
 // ───────── Разминка ─────────
@@ -165,30 +223,71 @@ export function weekdayOf(d: Date): Weekday {
   return WEEKDAYS[(d.getDay() + 6) % 7];
 }
 
+export type NextWorkout = { workoutId: string; when: 'today' | 'missed' | 'next' | Weekday; /** День по плану для пропущенной */ day?: Weekday };
+
 /**
  * Какую тренировку делать следующей.
- * weekly: тренировка на сегодня, если сегодня по плану и ещё не сделана, иначе ближайшая по дням.
- * rotation: следующая по кругу после последней выполненной.
+ * weekly: сначала пропущенные на этой неделе (с начала программы), потом сегодняшняя, потом ближайшая по дням.
+ *   Без `ctx.weekDone` пропуски не учитываются.
+ * rotation: следующая по кругу. Если тренировка стоит в круге несколько раз, место находим по истории `ctx.recent`.
  */
-export function nextWorkout(p: Program, lastWorkoutId: string | null, doneToday: boolean, now = new Date()): { workoutId: string; when: 'today' | Weekday | 'next' } | null {
+export function nextWorkout(
+  p: Program,
+  lastWorkoutId: string | null,
+  doneToday: boolean,
+  now = new Date(),
+  ctx: { weekDone?: string[]; startedAt?: number | null; recent?: string[] } = {},
+): NextWorkout | null {
   if (p.schedule.type === 'rotation') {
     const order = p.schedule.order.filter((x) => x !== 'rest');
     if (!order.length) return null;
-    const i = lastWorkoutId ? p.schedule.order.indexOf(lastWorkoutId) : -1;
-    for (let k = 1; k <= p.schedule.order.length; k++) {
-      const cand = p.schedule.order[(i + k) % p.schedule.order.length];
-      if (cand !== 'rest') return { workoutId: cand, when: 'next' };
-    }
-    return { workoutId: order[0], when: 'next' };
+    const recent = ctx.recent?.length ? ctx.recent : lastWorkoutId ? [lastWorkoutId] : [];
+    let at = -1;
+    let best = 0;
+    order.forEach((_, i) => {
+      let n = 0;
+      while (n < order.length && n < recent.length && order[(i - n + order.length) % order.length] === recent[recent.length - 1 - n]) n++;
+      if (n > best) {
+        best = n;
+        at = i;
+      }
+    });
+    return { workoutId: order[(at + 1) % order.length], when: 'next' };
   }
   const days = p.schedule.days;
   const today = WEEKDAYS.indexOf(weekdayOf(now));
-  for (let k = doneToday ? 1 : 0; k < 8; k++) {
-    const wd = WEEKDAYS[(today + k) % 7];
-    const w = days[wd];
-    if (w) return { workoutId: w as string, when: k === 0 ? 'today' : wd };
+  // Сколько раз каждая тренировка уже сделана на этой неделе: вычёркиваем из плана по порядку дней
+  const left = new Map<string, number>();
+  for (const id of ctx.weekDone ?? []) left.set(id, (left.get(id) ?? 0) + 1);
+  const monday = new Date(now);
+  monday.setHours(0, 0, 0, 0);
+  monday.setDate(monday.getDate() - today);
+  const open: { i: number; id: string }[] = [];
+  for (let i = 0; i < 7; i++) {
+    const id = days[WEEKDAYS[i]] as string | undefined;
+    if (!id) continue;
+    if (left.get(id)) {
+      left.set(id, left.get(id)! - 1);
+      continue;
+    }
+    open.push({ i, id });
   }
-  return null;
+  if (ctx.weekDone && ctx.startedAt) {
+    const missed = open.find(({ i }) => {
+      const end = new Date(monday);
+      end.setDate(end.getDate() + i + 1);
+      return i < today && end.getTime() > ctx.startedAt!;
+    });
+    if (missed) return { workoutId: missed.id, when: 'missed', day: WEEKDAYS[missed.i] };
+  }
+  const cur = open.find(({ i }) => i >= today + (doneToday && !ctx.weekDone ? 1 : 0));
+  if (cur) {
+    // Сегодняшнюю после другой тренировки в тот же день не навязываем: она станет пропущенной завтра
+    if (cur.i === today && !doneToday) return { workoutId: cur.id, when: 'today' };
+    return { workoutId: cur.id, when: WEEKDAYS[cur.i] };
+  }
+  const first = WEEKDAYS.find((d) => days[d]);
+  return first ? { workoutId: days[first] as string, when: first } : null;
 }
 
 /** Неделя программы (1, 2, ...) по дате первой тренировки — для вводных фаз и разгрузки */

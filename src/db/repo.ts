@@ -2,8 +2,9 @@
 import { db, notify, TABLES } from './db';
 import libraryJson from '../data/library.json';
 import programsJson from '../data/programs.json';
-import { exerciseSchema, parseProgram, type ExerciseDef, type Program, type Workout } from '../core/program';
+import { exerciseSchema, parseProgram, type ExerciseDef, type PlannedExercise, type Program, type Workout } from '../core/program';
 import type { SetKind, SetLog, Side } from '../core/training';
+import { effectiveEnd } from '../core/flow';
 
 export const BUNDLED_LIBRARY = libraryJson as unknown as ExerciseDef[];
 export const BUNDLED_PROGRAMS = programsJson as { file: string; source: string }[];
@@ -125,6 +126,63 @@ export function patchBundledPrograms() {
   setSetting(KEY, true);
 }
 
+/**
+ * Разовая правка «Верх B» после первой тренировки: шраги в конец и тяжелее,
+ * подсказки по технике в тяге блока, тяге гантели и разгибаниях на блоке.
+ * Заметки и стартовые веса ставятся, только если там пусто: свои правки не затираются.
+ */
+export function patchUpperB() {
+  const KEY = 'patch.ul4d.upper-b-after-first';
+  if (getSetting(KEY, false)) return;
+  const NOTES: Record<string, string> = {
+    'lat-pulldown': 'Хват без большого пальца или лямки. Сначала опусти лопатки, потом локти к рёбрам',
+    'one-arm-db-row': 'Тяни по дуге к тазу, локоть у корпуса. Внизу полностью выпрями руку, корпус не крути',
+    'triceps-pushdown': 'Локти прижаты и не двигаются. Внизу разведи канат, пауза 1 с',
+    shrug: 'В конце, чтобы не утомлять хват перед тягами. Вес одной гантели. Пауза вверху 1 с, плечи не крутить',
+  };
+  const rows = db.getAllSync<{ id: number; json: string }>('SELECT id, json FROM program');
+  for (const r of rows) {
+    const p = JSON.parse(r.json) as Program;
+    if (p.name !== 'Верх/низ, 4 дня') continue;
+    const ub = p.workouts.find((x) => x.id === 'upper-b');
+    if (!ub) continue;
+    let changed = false;
+    const i = ub.exercises.findIndex((e) => e.exercise === 'shrug');
+    if (i >= 0) {
+      const shrug = ub.exercises[i];
+      if (i !== ub.exercises.length - 1) {
+        ub.exercises.splice(i, 1);
+        delete shrug.group;
+        ub.exercises.push(shrug);
+      }
+      if (shrug.rir === '0-1') shrug.rir = '1-2';
+      if (shrug.start_weight == null) shrug.start_weight = 26;
+      if (shrug.note === 'Пауза вверху 1 с, плечи не крутить') delete shrug.note;
+      changed = true;
+    }
+    for (const e of ub.exercises) {
+      if (NOTES[e.exercise] && !e.note) { e.note = NOTES[e.exercise]; changed = true; }
+      if (e.exercise === 'one-arm-db-row' && e.start_weight == null) { e.start_weight = 20; changed = true; }
+    }
+    if (changed) db.runSync('UPDATE program SET json = ?, updated_at = ? WHERE id = ?', JSON.stringify(p), Date.now(), r.id);
+  }
+  setSetting(KEY, true);
+}
+
+/** Разовая правка: тренировки, где забыли нажать «Завершить» (больше 3 часов после последнего подхода), получают настоящее время конца */
+export function patchForgottenFinish() {
+  const KEY = 'patch.forgotten-finish';
+  if (getSetting(KEY, false)) return;
+  const rows = db.getAllSync<{ id: number; started_at: number; finished_at: number; last: number | null }>(
+    'SELECT s.id, s.started_at, s.finished_at, MAX(l.completed_at) AS last FROM session s JOIN set_log l ON l.session_id = s.id WHERE s.finished_at IS NOT NULL GROUP BY s.id',
+  );
+  for (const r of rows) {
+    if (r.last == null || r.finished_at - r.last < 3 * 3600000) continue;
+    db.runSync('UPDATE session SET finished_at = ? WHERE id = ?', effectiveEnd(r.started_at, r.last, r.finished_at), r.id);
+  }
+  setSetting(KEY, true);
+}
+
 // ───────── Предпочтения по упражнению ─────────
 
 export type ExercisePref = { variantId: string | null; sides: 'both' | 'each' | null; increment: number | null };
@@ -134,6 +192,9 @@ export function getPref(exerciseId: string): ExercisePref {
     .getAllSync<{ exercise_id: string; variant_id: string | null; sides: string | null; increment: number | null }>('SELECT * FROM exercise_pref')
     .find((x) => x.exercise_id === exerciseId);
   return { variantId: r?.variant_id ?? null, sides: (r?.sides as ExercisePref['sides']) ?? null, increment: r?.increment ?? null };
+}
+export function listPrefs() {
+  return db.getAllSync<{ exercise_id: string; increment: number | null }>('SELECT exercise_id, increment FROM exercise_pref ORDER BY exercise_id');
 }
 export function setPref(exerciseId: string, patch: Partial<ExercisePref>) {
   const cur = getPref(exerciseId);
@@ -170,10 +231,10 @@ export function updateSessionPlan(id: number, plan: Workout) {
   db.runSync('UPDATE session SET plan_json = ? WHERE id = ?', JSON.stringify(plan), id);
   notify();
 }
-export function finishSession(id: number, f: { note?: string; mood?: number | null; fatigue?: number | null } = {}) {
+export function finishSession(id: number, f: { note?: string; mood?: number | null; fatigue?: number | null; at?: number } = {}) {
   db.runSync(
     'UPDATE session SET finished_at = COALESCE(finished_at, ?), note = COALESCE(?, note), mood = COALESCE(?, mood), fatigue = COALESCE(?, fatigue) WHERE id = ?',
-    Date.now(), f.note ?? null, f.mood ?? null, f.fatigue ?? null, id,
+    f.at ?? Date.now(), f.note ?? null, f.mood ?? null, f.fatigue ?? null, id,
   );
   notify();
 }
@@ -199,6 +260,15 @@ export function listSessions(limit = 200): SessionSummary[] {
 export function lastPlannedSession(): Session | null {
   const r = db.getFirstSync<SessionRow>("SELECT * FROM session WHERE finished_at IS NOT NULL AND COALESCE(workout_id, '') <> 'free' ORDER BY started_at DESC LIMIT 1");
   return r ? toSession(r) : null;
+}
+/** Тренировки программы с начала недели `from` (по порядку) и последние тренировки для круга */
+export function programLog(programId: number, from: number): { weekDone: string[]; recent: string[] } {
+  const rows = db.getAllSync<{ workout_id: string; started_at: number }>(
+    "SELECT workout_id, started_at FROM session WHERE program_id = ? AND finished_at IS NOT NULL AND workout_id IS NOT NULL AND workout_id <> 'free' ORDER BY started_at DESC LIMIT 30",
+    programId,
+  );
+  rows.reverse();
+  return { weekDone: rows.filter((r) => r.started_at >= from).map((r) => r.workout_id), recent: rows.map((r) => r.workout_id) };
 }
 export function lastFinishedSession(): Session | null {
   const r = db.getFirstSync<SessionRow>('SELECT * FROM session WHERE finished_at IS NOT NULL ORDER BY started_at DESC LIMIT 1');
@@ -254,19 +324,32 @@ export function deleteSet(id: number) {
   db.runSync('DELETE FROM set_log WHERE id = ?', id);
   notify();
 }
-export function setVariantForExercise(sessionId: number, position: number, variantId: string | null) {
-  db.runSync('UPDATE set_log SET variant_id = ? WHERE session_id = ? AND position = ?', variantId, sessionId, position);
-  notify();
+
+/** Как это упражнение делали в прошлый раз в этой же тренировке программы: вариант, стороны и план на тот момент */
+export function lastSlot(programId: number, workoutId: string, exerciseId: string, excludeSessionId?: number): { variantId: string | null; each: boolean; plan: PlannedExercise | null } | null {
+  const r = db.getFirstSync<{ variant_id: string | null; side: string; plan_json: string }>(
+    `SELECT l.variant_id, l.side, s.plan_json FROM set_log l JOIN session s ON s.id = l.session_id
+     WHERE s.program_id = ? AND s.workout_id = ? AND s.finished_at IS NOT NULL AND s.id IS NOT ? AND l.exercise_id = ? AND l.kind = 'work' AND l.completed_at IS NOT NULL
+     ORDER BY s.started_at DESC, l.set_index DESC LIMIT 1`,
+    programId, workoutId, excludeSessionId ?? -1, exerciseId,
+  );
+  if (!r) return null;
+  const plan = (JSON.parse(r.plan_json) as Workout).exercises.find((x) => x.exercise === exerciseId) ?? null;
+  return { variantId: r.variant_id, each: r.side !== 'both', plan };
 }
 
-/** Подходы последней завершённой тренировки с этим упражнением и вариантом */
-export function lastSetsFor(exerciseId: string, variantId: string | null, excludeSessionId?: number): SetLog[] {
+/**
+ * Подходы последней тренировки с этим упражнением, вариантом и режимом сторон.
+ * «Двумя» и «по одной» — разные веса, поэтому не смешиваются.
+ */
+export function lastSetsFor(exerciseId: string, variantId: string | null, each: boolean, excludeSessionId?: number): SetLog[] {
+  const side = each ? "<> 'both'" : "= 'both'";
   // Одним запросом: в веб-версии каждый запрос дорогой
   return db
     .getAllSync<SetRow>(
-      `SELECT * FROM set_log WHERE exercise_id = ? AND variant_id IS ? AND completed_at IS NOT NULL AND session_id = (
+      `SELECT * FROM set_log WHERE exercise_id = ? AND variant_id IS ? AND completed_at IS NOT NULL AND (kind = 'warmup' OR side ${side}) AND session_id = (
          SELECT l.session_id FROM set_log l JOIN session s ON s.id = l.session_id
-         WHERE l.exercise_id = ? AND l.variant_id IS ? AND l.completed_at IS NOT NULL AND l.session_id IS NOT ?
+         WHERE l.exercise_id = ? AND l.variant_id IS ? AND l.completed_at IS NOT NULL AND l.kind = 'work' AND l.side ${side} AND l.session_id IS NOT ?
          ORDER BY s.started_at DESC LIMIT 1)
        ORDER BY set_index, side`,
       exerciseId, variantId, exerciseId, variantId, excludeSessionId ?? -1,
@@ -298,9 +381,9 @@ export function exercisesWithHistory(): { exerciseId: string; sessions: number; 
 
 // ───────── Вес тела ─────────
 
-export const MEASURES = ['waist', 'chest', 'arm', 'hips', 'thigh'] as const;
+export const MEASURES = ['waist', 'shoulders', 'chest', 'arm', 'hips', 'thigh'] as const;
 export type Measure = (typeof MEASURES)[number];
-export const MEASURE_RU: Record<Measure, string> = { waist: 'Талия', chest: 'Грудь', arm: 'Бицепс', hips: 'Ягодицы', thigh: 'Бедро' };
+export const MEASURE_RU: Record<Measure, string> = { waist: 'Талия', shoulders: 'Плечи', chest: 'Грудь', arm: 'Бицепс', hips: 'Ягодицы', thigh: 'Бедро' };
 export type BodyMetric = { date: string; weight: number | null; note: string | null } & Record<Measure, number | null>;
 export function listBody(): BodyMetric[] {
   return db.getAllSync<BodyMetric>('SELECT * FROM body_metric ORDER BY date');

@@ -1,4 +1,4 @@
-// Три темы оформления. Все цвета и шрифты приложения берутся только отсюда.
+// Три темы оформления и сезонная новогодняя. Все цвета и шрифты приложения берутся только отсюда.
 // Импорт по одному начертанию, чтобы в сборку не попали лишние шрифты
 import { Manrope_400Regular } from '@expo-google-fonts/manrope/400Regular';
 import { Manrope_600SemiBold } from '@expo-google-fonts/manrope/600SemiBold';
@@ -19,10 +19,11 @@ import { DancingScript_700Bold } from '@expo-google-fonts/dancing-script/700Bold
 import { CormorantGaramond_500Medium_Italic } from '@expo-google-fonts/cormorant-garamond/500Medium_Italic';
 
 /** Шрифты каждой темы: при запуске грузим только нужные (в браузере все вместе — ~3,6 МБ) */
-export const THEME_FONTS: Record<'graphite' | 'chalk' | 'energy', Record<string, number>> = {
+export const THEME_FONTS: Record<ThemeId, Record<string, number>> = {
   graphite: { Manrope_400Regular, Manrope_600SemiBold, Manrope_700Bold, Manrope_800ExtraBold },
   chalk: { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold },
   energy: { Unbounded_600SemiBold, Unbounded_700Bold, Onest_400Regular, Onest_500Medium, Onest_600SemiBold, Onest_700Bold },
+  newyear: { Manrope_400Regular, Manrope_600SemiBold, Manrope_700Bold, Manrope_800ExtraBold },
 };
 export const LOGO_FONTS = { DancingScript_700Bold, CormorantGaramond_500Medium_Italic };
 
@@ -34,8 +35,9 @@ export const FONTS = {
   DancingScript_700Bold, CormorantGaramond_500Medium_Italic, // логотип pero studio
 };
 
-export type ThemeId = 'graphite' | 'chalk' | 'energy';
-export type ThemeChoice = ThemeId | 'system';
+export type ThemeId = 'graphite' | 'chalk' | 'energy' | 'newyear';
+/** Новогодняя включается сама по датам и в настройке темы не хранится */
+export type ThemeChoice = Exclude<ThemeId, 'newyear'> | 'system';
 
 export type Theme = {
   id: ThemeId;
@@ -98,5 +100,20 @@ export const THEMES: Record<ThemeId, Theme> = {
     r: { lg: 22, md: 14, sm: 12 },
     border: 0,
     shadow: true,
+  },
+  newyear: {
+    id: 'newyear',
+    name: 'Новогодняя',
+    dark: true,
+    c: {
+      bg: '#0c1915', card: '#14261f', raised: '#1b3028', ink: '#f3f5f1', muted: '#8ea69a', faint: '#5d7568',
+      accent: '#ff5a52', accentText: '#ff867e', onAccent: '#210705',
+      chip: '#1d332a', input: '#233b31', line: '#1f362d', done: 'rgba(240,192,90,0.09)', warm: '#f0c05a', good: '#6bd6a0', bad: '#ff7a85',
+      nav: '#10201a', header: '#0c1915', onHeader: '#f3f5f1', onHeaderMuted: '#8ea69a', scrim: 'rgba(0,0,0,0.6)',
+    },
+    f: { display: 'Manrope_800ExtraBold', displayBold: 'Manrope_700Bold', body: 'Manrope_400Regular', medium: 'Manrope_600SemiBold', semibold: 'Manrope_600SemiBold', bold: 'Manrope_700Bold', num: 'Manrope_800ExtraBold' },
+    r: { lg: 18, md: 12, sm: 9 },
+    border: 0,
+    shadow: false,
   },
 };

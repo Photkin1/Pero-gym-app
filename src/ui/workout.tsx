@@ -74,9 +74,9 @@ export function RirSheet({ open, value, target, onPick, onClose }: { open: boole
 
 export type NumberField = 'weight' | 'reps' | 'duration';
 
-export function NumberSheet({ open, field, value, onDone, onClose, steps, quick, title, unit }: {
-  open: boolean; field: NumberField; value: number | null; onDone: (v: number | null) => void; onClose: () => void;
-  steps: number[]; quick: { label: string; value: number }[]; title: string; unit: string;
+export function NumberSheet({ open, value, onDone, onClose, steps, quick, title, unit, canMark }: {
+  open: boolean; field: NumberField; value: number | null; onDone: (v: number | null, mark?: boolean) => void; onClose: () => void;
+  steps: number[]; quick: { label: string; value: number }[]; title: string; unit: string; canMark?: boolean;
 }) {
   const t = useTheme();
   // Поле ввода не «управляемое»: JS не перезаписывает текст на каждый символ.
@@ -132,8 +132,8 @@ export function NumberSheet({ open, field, value, onDone, onClose, steps, quick,
           ))}
         </View>
       )}
-      <Btn title="Готово" onPress={() => onDone(v)} />
-      {field !== 'weight' && null}
+      {canMark && <Btn title="Готово и отметить" icon="check" onPress={() => onDone(v, true)} disabled={v == null} />}
+      <Btn kind={canMark ? 'secondary' : 'primary'} title="Готово" onPress={() => onDone(v)} />
     </Sheet>
   );
 }
@@ -206,8 +206,8 @@ export function SetRow({ row, label, prev, def, plan, active, onEdit, onToggle, 
 
 // ───────── Карточка упражнения ─────────
 
-export function ExerciseCard({ index, plan, def, rows, last, hint, hintKind, variantId, sidesMode, onVariant, onSides, onInfo, onEdit, onToggle, onLongRow, onAddSet, onWarmup, onMenu, activeRowId }: {
-  index: number; plan: PlannedExercise; def?: ExerciseDef; rows: SetLog[]; last: SetLog[]; hint: string; hintKind: 'increase' | 'reduce' | 'other';
+export function ExerciseCard({ index, plan, def, rows, last, mates, hint, hintKind, variantId, sidesMode, onVariant, onSides, onInfo, onEdit, onToggle, onLongRow, onAddSet, onWarmup, onMenu, activeRowId }: {
+  index: number; plan: PlannedExercise; def?: ExerciseDef; rows: SetLog[]; last: SetLog[]; /** Партнёры по суперсету */ mates: string; hint: string; hintKind: 'increase' | 'reduce' | 'other';
   variantId: string | null; sidesMode: 'both' | 'each'; onVariant: (v: string) => void; onSides: (m: 'both' | 'each') => void; onInfo: () => void;
   onEdit: (row: SetLog, f: NumberField | 'rir') => void; onToggle: (row: SetLog) => void; onLongRow: (row: SetLog) => void; onAddSet: () => void; onWarmup?: () => void; onMenu: () => void;
   activeRowId: number | null;
@@ -219,6 +219,8 @@ export function ExerciseCard({ index, plan, def, rows, last, hint, hintKind, var
   const allDone = total > 0 && doneCount === total;
   const isTime = def?.type === 'time';
   const prevOf = (r: SetLog) => {
+    // Подход сделан другим вариантом (сменили посреди упражнения): показываем каким
+    if (r.variantId !== variantId) return def?.variants?.find((v) => v.id === r.variantId)?.name ?? '—';
     const p = last.find((l) => l.kind === r.kind && l.setIndex === r.setIndex && l.side === r.side);
     if (!p) return '—';
     if (isTime) return `${p.durationS ?? '—'} с`;
@@ -268,7 +270,7 @@ export function ExerciseCard({ index, plan, def, rows, last, hint, hintKind, var
         {def?.variants && def.variants.length > 1 && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {def.variants.map((v) => (
-              <Chip key={v.id} small label={v.name} on={v.id === variantId} onPress={v.id === variantId ? undefined : () => onVariant(v.id)} />
+              <Chip key={v.id} small label={v.name} on={v.id === variantId} onPress={() => v.id !== variantId && onVariant(v.id)} />
             ))}
           </View>
         )}
@@ -280,6 +282,7 @@ export function ExerciseCard({ index, plan, def, rows, last, hint, hintKind, var
           <Icon name={hintKind === 'increase' ? 'flame' : 'info'} size={16} color={hintKind === 'increase' ? t.c.accentText : t.c.muted} />
           <Text style={{ flex: 1, fontFamily: hintKind === 'increase' ? t.f.semibold : t.f.medium, fontSize: 13, color: hintKind === 'increase' ? t.c.accentText : t.c.muted }}>{hint}</Text>
         </View>
+        {!!mates && <Txt v="small" color={t.c.warm}>Чередуй с: {mates}. Отдых после круга.</Txt>}
         {plan.note && <Txt v="small" style={{ fontStyle: 'italic' }}>{plan.note}</Txt>}
 
         <View style={{ gap: 2 }}>
